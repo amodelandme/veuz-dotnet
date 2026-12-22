@@ -1,5 +1,7 @@
+import { LiveWork } from './LiveWork';
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { AgentContextReference } from '../session';
+import { TriageView } from './TriageView';
 import { KanbanBoard } from './KanbanBoard';
 import { LeadIssueBanner } from './LeadIssueBanner';
 import {
@@ -9,43 +11,54 @@ import {
   type GitHubKanbanTicket,
 } from './ticketsApi';
 
-interface SpecTicketsStageProps {
+interface TicketsStageProps {
   initialLead?: number | null;
   onLeadChange?: (number: number) => void;
   repoKey: string;
+  liveWork?: boolean;
   selectedContext: AgentContextReference | null;
   onSelectContext: (context: AgentContextReference | null) => void;
 }
 
 /**
- * Stage 2 (Spec & Tickets): loads the live GitHub Lead Issue banner and 4-column Kanban board
- * and attaches any clicked ticket card as the active context chip in the bottom prompt bar.
+ * Stages 2 and 3 share Lead Issue selection, sync and error handling
+ * while switching between the Kanban board and Live Work.
  * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
  */
-export function SpecTicketsStage({
+export function TicketsStage({
   initialLead = null,
   onLeadChange,
+  liveWork = false,
   repoKey,
   selectedContext,
   onSelectContext,
-}: SpecTicketsStageProps) {
+}: TicketsStageProps) {
+  const [triageSelected, setTriage] = useState(false);
+  const triage = !liveWork && triageSelected;
   const leadSelectId = useId();
   const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(initialLead);
   const [refreshCounter, setRefreshCounter] = useState(0);
-  const [board, setBoard] = useState<GitHubBoardResponse | null>(null);
+  const [result, setResult] = useState<{
+    board: GitHubBoardResponse;
+    lead: number | null;
+    liveWork: boolean;
+  } | null>(null);
+  const board = result?.lead === selectedLeadNumber && result.liveWork === liveWork
+    ? result.board : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (triage) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
 
-    fetchGitHubBoard(selectedLeadNumber, controller.signal)
+    fetchGitHubBoard(selectedLeadNumber, controller.signal, liveWork)
       .then((data) => {
         if (!controller.signal.aborted) {
-          setBoard(data);
-          if (data.leadIssue) onLeadChange?.(data.leadIssue.number);
+          setResult({ board: data, lead: selectedLeadNumber, liveWork });
+          if (selectedLeadNumber === null && data.leadIssue) onLeadChange?.(data.leadIssue.number);
           setLoading(false);
         }
       })
@@ -60,7 +73,7 @@ export function SpecTicketsStage({
     return () => {
       controller.abort();
     };
-  }, [repoKey, selectedLeadNumber, refreshCounter, onLeadChange]);
+  }, [repoKey, selectedLeadNumber, refreshCounter, liveWork, triage, onLeadChange]);
 
   const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
 
@@ -76,10 +89,31 @@ export function SpecTicketsStage({
   );
 
   const activeLeadNumber = board?.leadIssue?.number ?? selectedLeadNumber;
-  const leadCandidates = board?.leadCandidates ?? [];
+  const leadCandidates = result?.board.leadCandidates ?? [];
+
+  const views = !liveWork && (
+    <div className="stage2-toolbar__actions" role="group" aria-label="Issue view">
+      <button className="button button--compact" aria-pressed={!triage} onClick={() => setTriage(false)}>
+        Kanban
+      </button>
+      <button className="button button--compact" aria-pressed={triage} onClick={() => setTriage(true)}>
+        Triage
+      </button>
+    </div>
+  );
+
+  if (triage) {
+    return (
+      <div className="stage2-shell">
+        {views}
+        <TriageView selectedTicketId={selectedTicketId} onSelectContext={onSelectContext} />
+      </div>
+    );
+  }
 
   return (
     <div className="stage2-shell">
+      {views}
       <div className="stage2-toolbar">
         <div className="stage2-toolbar__meta">
           {board?.repository ? (
@@ -105,6 +139,7 @@ export function SpecTicketsStage({
                   const next = Number(event.target.value);
                   if (Number.isInteger(next) && next > 0) {
                     setSelectedLeadNumber(next);
+                    onLeadChange?.(next);
                   }
                 }}
               >
@@ -148,9 +183,16 @@ export function SpecTicketsStage({
           <p className="stage2-status__title">No Lead Issue with sub-issues found</p>
           <p className="stage2-status__hint">
             Create a parent GitHub issue with sub-issues in {board.repository} to populate the
-            Stage 2 Kanban board.
+            {liveWork ? 'Live Work graph' : 'Stage 2 Kanban board'}.
           </p>
         </div>
+      ) : board?.leadIssue && liveWork ? (
+        <LiveWork
+          key={board.leadIssue.number}
+          board={board}
+          selectedTicketId={selectedTicketId}
+          onSelectContext={onSelectContext}
+        />
       ) : board && board.leadIssue ? (
         <>
           <LeadIssueBanner leadIssue={board.leadIssue} />

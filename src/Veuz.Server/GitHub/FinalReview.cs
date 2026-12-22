@@ -90,8 +90,9 @@ internal static partial class FinalReview
         });
 
         IEnumerable<Criterion> Tasks((int Number, string Body) issue) =>
-            GitHubMarkdownSummary.Criteria(issue.Body).Select((text, index) =>
+            GitHubMarkdownSummary.ExtractCriteria(issue.Body).Select((criterion, index) =>
             {
+                var text = criterion.Text;
                 var id = $"#{issue.Number} AC{index + 1}";
                 return new Criterion(id, text, tests.Where(t => t.Key.Issue == $"#{issue.Number}" && t.Key.Text == text).Select(t => t.Value).ToArray());
             });

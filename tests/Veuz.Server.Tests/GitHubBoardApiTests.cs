@@ -16,6 +16,47 @@ public sealed class GitHubBoardApiTests : IDisposable
     public void Dispose() => _repo.Dispose();
 
     [Fact]
+    public async Task Live_work_preserves_closed_edges_and_inspects_the_ticket_and_local_checkouts()
+    {
+        _repo.WriteFile("README.md", "Test");
+        _repo.CommitAll("Initial");
+        TempGitRepo.RunGit(_repo.RootPath, "switch", "-c", "feature/1010");
+        var linked = Path.Combine(_repo.OutsideDirectory, "linked checkout");
+        TempGitRepo.RunGit(_repo.RootPath, "worktree", "add", "-b", "feature/101-schema", linked);
+        var fakeCli = new FakeCliProcessRunner(responder: invocation =>
+            new FakeCliResponse([GetGraphQlQuery(invocation).Contains("subIssuesSummary")
+                ? LeadDiscoveryJson : LeadBoardJson]));
+        await using var factory = CreateFactory(fakeCli);
+        using var client = factory.CreateClient();
+        var board = await client.GetFromJsonAsync<JsonElement>("/api/github/board?liveWork=true",
+            TestContext.Current.CancellationToken);
+
+        var ticket = Assert.Single(board.GetProperty("columns").GetProperty("ready").EnumerateArray());
+        Assert.Equal(99, Assert.Single(ticket.GetProperty("dependencyNumbers").EnumerateArray()).GetInt32());
+        Assert.Equal("POST /tokens", ticket.GetProperty("publicSeam").GetString());
+        var items = ticket.GetProperty("criteria").EnumerateArray().ToArray();
+        Assert.Equal(2, items.Length);
+        Assert.Equal("Schema record defined", items[0].GetProperty("text").GetString());
+        Assert.True(items[0].GetProperty("completed").GetBoolean());
+        Assert.False(items[1].GetProperty("completed").GetBoolean());
+
+        var activeTicket = Assert.Single(board.GetProperty("columns").GetProperty("inProgress").EnumerateArray());
+        Assert.Equal("Configure RS256 token generation and verification.\n\nExpose POST /tokens.",
+            activeTicket.GetProperty("publicSeam").GetString());
+        var criterion = Assert.Single(activeTicket.GetProperty("criteria").EnumerateArray());
+        Assert.Equal("Token signs cleanly", criterion.GetProperty("text").GetString());
+
+        var worktrees = board.GetProperty("worktrees").EnumerateArray().ToArray();
+        var active = Assert.Single(worktrees, w => w.GetProperty("active").GetBoolean());
+        Assert.Equal("feature/1010", active.GetProperty("branch").GetString());
+        Assert.Equal(1010, active.GetProperty("issueNumber").GetInt32());
+        var match = Assert.Single(worktrees, w => w.GetProperty("issueNumber").GetInt32() == 101);
+        Assert.Equal("feature/101-schema", match.GetProperty("branch").GetString());
+        Assert.Equal(Path.GetFullPath(linked), Path.GetFullPath(match.GetProperty("path").GetString()!));
+        Assert.Empty(_repo.GetStatusPorcelain());
+    }
+
+    [Fact]
     public async Task Board_fetches_lead_issue_sub_issues_and_blocking_dependencies_via_gh_and_categorizes_4_columns()
     {
         var fakeCli = new FakeCliProcessRunner(responder: invocation =>
@@ -419,11 +460,12 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "title": "Define Auth Schema",
                       "state": "OPEN",
                       "url": "https://github.com/acme/auth-service/issues/101",
-                      "body": "## Parent\n\nToken-Based Authentication Service (#100)\n\n## What to build\n\nDefine token payload, user schema, and database migration boundary.\n\n## Acceptance criteria\n- [x] Schema record defined\n- [ ] Migration tests green",
+                      "body": "## Parent\n\nToken-Based Authentication Service (#100)\n\n## What to build\n\nDefine token payload, user schema, and database migration boundary.\n\n## Public Seam / Boundary\nPOST /tokens\n\n## Acceptance criteria\n- [x] Schema record defined\n- [ ] Migration tests green",
                       "labels": { "nodes": [{ "name": "tracer-bullet" }, { "name": "ready-for-agent" }] },
                       "assignees": { "nodes": [{ "login": "agent-bot" }] },
                       "blockedBy": {
                         "nodes": [
+                          { "number": 103, "title": "External", "state": "CLOSED", "url": "https://github.com/acme/other/issues/103" },
                           { "number": 99, "title": "Bootstrap Auth Project", "state": "CLOSED", "url": "https://github.com/acme/auth-service/issues/99" }
                         ]
                       }
@@ -433,7 +475,7 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "title": "JWT Core Setup",
                       "state": "OPEN",
                       "url": "https://github.com/acme/auth-service/issues/102",
-                      "body": "Configure RS256 token generation and verification.\n- [ ] Token signs cleanly",
+                      "body": "## What to build\nConfigure RS256 token generation and verification.\n\nExpose POST /tokens.\n## Acceptance Criteria\n- [ ] Token signs cleanly\n## Implementation notes\n- [ ] Local reminder",
                       "labels": { "nodes": [{ "name": "tracer-bullet" }, { "name": "in-progress" }] },
                       "assignees": { "nodes": [{ "login": "octocat" }] },
                       "blockedBy": { "nodes": [] }

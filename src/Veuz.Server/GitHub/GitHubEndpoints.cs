@@ -12,6 +12,8 @@ internal static class GitHubEndpoints
 
         group.MapGet("/board", async (
             int? leadIssue,
+            bool? liveWork,
+            GitClient git,
             TargetRepoContext context,
             IGitHubIssuesClient githubClient,
             CancellationToken ct) =>
@@ -21,7 +23,7 @@ internal static class GitHubEndpoints
                 return Results.Problem(
                     statusCode: StatusCodes.Status404NotFound,
                     title: "No Target Repo is open.",
-                    detail: "Open or clone a git repository before loading Stage 2 GitHub Issues.");
+                    detail: "Open or clone a git repository before loading GitHub Issues.");
             }
 
             if (leadIssue is <= 0)
@@ -38,7 +40,45 @@ internal static class GitHubEndpoints
                 return MapGitHubError(result.Error!);
             }
 
-            return Results.Ok(result.Board);
+            var board = result.Board!;
+            if (liveWork == true)
+            {
+                board = board with { Worktrees = await git.ListWorktreesAsync(repo, ct) };
+            }
+
+            return Results.Ok(board);
+        });
+
+        group.MapGet("/triage", async (string? label, string? cursor, TargetRepoContext context,
+            IGitHubIssuesClient githubClient, CancellationToken ct) =>
+        {
+            if (context.Current is not { } repo)
+            {
+                return Results.Problem(statusCode: 404, title: "No Target Repo is open.");
+            }
+            if (label is not null && !TriageUpdate.IsCanonical(label))
+            {
+                return Results.Problem(statusCode: 400, title: "Invalid triage label.");
+            }
+
+            var (page, error) = await githubClient.GetTriageAsync(repo, label, cursor, ct);
+            return error is null ? Results.Ok(page) : MapGitHubError(error);
+        });
+
+        group.MapPut("/triage/{number:int}", async (int number, TriageUpdate update, TargetRepoContext context,
+            IGitHubIssuesClient githubClient, CancellationToken ct) =>
+        {
+            if (context.Current is not { } repo)
+            {
+                return Results.Problem(statusCode: 404, title: "No Target Repo is open.");
+            }
+            if (number <= 0 || !TriageUpdate.IsCanonical(update.Label) || string.IsNullOrWhiteSpace(update.Repository))
+            {
+                return Results.Problem(statusCode: 400, title: "Invalid issue or triage label.");
+            }
+
+            var error = await githubClient.SetTriageAsync(repo, number, update, ct);
+            return error is null ? Results.NoContent() : MapGitHubError(error);
         });
 
         return app;

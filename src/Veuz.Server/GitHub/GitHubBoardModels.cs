@@ -1,3 +1,5 @@
+using Veuz.Server.TargetRepos;
+
 namespace Veuz.Server.GitHub;
 
 /// <summary>Canonical Stage 2 Kanban columns.</summary>
@@ -70,6 +72,8 @@ public sealed record GitHubLeadIssueSummary(
     int CompletedSubIssues,
     GitHubAcceptanceCriteriaSummary AcceptanceCriteria);
 
+public sealed record TicketCriterion(string Text, bool Completed);
+
 /// <summary>A single sub-issue ticket rendered in Stage 2's 4-column Kanban board.</summary>
 public sealed record GitHubKanbanTicket(
     int Number,
@@ -81,6 +85,9 @@ public sealed record GitHubKanbanTicket(
     IReadOnlyList<string> Labels,
     IReadOnlyList<string> Assignees,
     IReadOnlyList<GitHubBlockerRef> OpenBlockers,
+    IReadOnlyList<int> DependencyNumbers,
+    string PublicSeam,
+    IReadOnlyList<TicketCriterion> Criteria,
     GitHubAcceptanceCriteriaSummary AcceptanceCriteria);
 
 /// <summary>Four canonical Stage 2 Kanban columns computed from sub-issue state and open blockers.</summary>
@@ -95,7 +102,8 @@ public sealed record GitHubBoardResponse(
     string Repository,
     GitHubLeadIssueSummary? LeadIssue,
     IReadOnlyList<GitHubLeadCandidate> LeadCandidates,
-    GitHubKanbanColumns Columns)
+    GitHubKanbanColumns Columns,
+    IReadOnlyList<GitWorktree>? Worktrees = null)
 {
     internal string? DefaultBranch { get; init; }
     internal IReadOnlyList<(int Number, string Body)> Issues { get; init; } = [];

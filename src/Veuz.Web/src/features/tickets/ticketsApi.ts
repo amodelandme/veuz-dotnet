@@ -45,6 +45,9 @@ export interface GitHubKanbanTicket {
   excerpt: string;
   labels: string[];
   assignees: string[];
+  dependencyNumbers: number[];
+  publicSeam: string;
+  criteria: { text: string; completed: boolean }[];
   openBlockers: GitHubBlockerRef[];
   acceptanceCriteria: GitHubAcceptanceCriteriaSummary;
 }
@@ -56,7 +59,15 @@ export interface GitHubKanbanColumns {
   done: GitHubKanbanTicket[];
 }
 
+export interface GitWorktree {
+  branch: string | null;
+  path: string;
+  active: boolean;
+  issueNumber: number | null;
+}
+
 export interface GitHubBoardResponse {
+  worktrees?: GitWorktree[] | null;
   repository: string;
   leadIssue: GitHubLeadIssueSummary | null;
   leadCandidates: GitHubLeadCandidate[];
@@ -98,15 +109,19 @@ export const KANBAN_COLUMNS: readonly KanbanColumnMetadata[] = [
   },
 ];
 
-const COLUMN_TITLE_BY_ID: ReadonlyMap<GitHubKanbanColumnId, string> = new Map(
+export const COLUMN_TITLE_BY_ID: ReadonlyMap<GitHubKanbanColumnId, string> = new Map(
   KANBAN_COLUMNS.map((column) => [column.id, column.title]),
 );
 
 export async function fetchGitHubBoard(
   leadIssue?: number | null,
   signal?: AbortSignal,
+  liveWork = false,
 ): Promise<GitHubBoardResponse> {
-  const query = leadIssue ? `?leadIssue=${encodeURIComponent(String(leadIssue))}` : '';
+  const params = new URLSearchParams();
+  if (leadIssue) params.set('leadIssue', String(leadIssue));
+  if (liveWork) params.set('liveWork', 'true');
+  const query = params.size ? `?${params}` : '';
   const response = await fetch(`/api/github/board${query}`, signal ? { signal } : {});
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load GitHub Issues board'));
@@ -153,4 +168,41 @@ export function ticketToContextReference(
     summary: summaryParts.join(' · '),
     sourceLocation: repository ? `${repository}#${ticket.number}` : null,
   };
+}
+
+export const TRIAGE_LABELS = [
+  'needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'wontfix',
+] as const;
+
+export type TriageLabel = (typeof TRIAGE_LABELS)[number];
+
+export interface TriageIssue {
+  number: number;
+  title: string;
+  body: string;
+  labels: string[];
+}
+
+export interface TriagePage {
+  repository: string;
+  issues: TriageIssue[];
+  nextCursor?: string | null;
+}
+
+export async function fetchTriage(label: string, cursor: string, signal: AbortSignal): Promise<TriagePage> {
+  const query = new URLSearchParams();
+  if (label) query.set('label', label);
+  if (cursor) query.set('cursor', cursor);
+  const response = await fetch('/api/github/triage' + (query.size ? '?' + query : ''), { signal });
+  if (!response.ok) throw new Error(await readErrorMessage(response, 'Failed to load issues'));
+  return response.json();
+}
+
+export async function updateTriage(repository: string, number: number, label: TriageLabel): Promise<void> {
+  const response = await fetch(`/api/github/triage/${number}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository, label }),
+  });
+  if (!response.ok) throw new Error(await readErrorMessage(response, 'Failed to update triage label'));
 }

@@ -26,50 +26,47 @@ internal static partial class GitHubMarkdownSummary
     [GeneratedRegex(@"\*{1,2}([^*]+)\*{1,2}|_{1,2}([^_]+)_{1,2}")]
     private static partial Regex EmphasisRegex();
 
-    internal static IEnumerable<string> Criteria(string markdown)
+    public static IReadOnlyList<TicketCriterion> ExtractCriteria(string markdown)
     {
-        var lines = EnumerateUnfencedLines(markdown).ToArray();
-        var heading = Array.FindIndex(lines, line => HeadingRegex().Match(line).Groups["heading"].Value
-            .Equals("Acceptance criteria", StringComparison.OrdinalIgnoreCase));
-        var level = heading < 0 ? 0 : HeadingRegex().Match(lines[heading]).Groups["level"].Length;
-        var section = lines.Skip(heading + 1).TakeWhile(line =>
-        {
-            var next = HeadingRegex().Match(line);
-            return !next.Success || next.Groups["level"].Length > level;
-        });
-        foreach (var line in section)
-        {
-            var task = TaskCheckboxRegex().Match(line);
-            if (task.Success) yield return task.Groups["text"].Value.Trim();
-        }
+        var lines = ExtractSection(markdown, "acceptance criteria") ?? EnumerateUnfencedLines(markdown);
+        return lines.Select(line => TaskCheckboxRegex().Match(line))
+            .Where(match => match.Success)
+            .Select(match => new TicketCriterion(
+                match.Groups["text"].Value.Trim(),
+                match.Groups["state"].Value != " "))
+            .ToArray();
     }
 
-    public static GitHubAcceptanceCriteriaSummary CountAcceptanceCriteria(string? markdown)
+    public static string ExtractPublicSeam(string markdown)
     {
-        if (string.IsNullOrWhiteSpace(markdown))
-        {
-            return new GitHubAcceptanceCriteriaSummary(0, 0);
-        }
+        // The standard to-tickets template describes the boundary under "What to build".
+        var section = ExtractSection(markdown, "public seam / boundary", "public seam", "boundary", "public seam/boundary")
+            ?? ExtractSection(markdown, "what to build");
+        return section is null ? ExtractExcerpt(markdown) : string.Join('\n', section).Trim();
+    }
 
-        var total = 0;
-        var completed = 0;
-
+    private static IEnumerable<string>? ExtractSection(string markdown, params string[] names)
+    {
+        List<string>? section = null;
+        var depth = 0;
         foreach (var line in EnumerateUnfencedLines(markdown))
         {
-            var match = TaskCheckboxRegex().Match(line);
-            if (!match.Success)
+            var heading = HeadingRegex().Match(line);
+            if (heading.Success)
             {
-                continue;
+                var level = heading.Groups["level"].Length;
+                if (section is not null && level <= depth) break;
+                if (section is null && names.Contains(heading.Groups["heading"].Value.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    section = [];
+                    depth = level;
+                    continue;
+                }
             }
-
-            total++;
-            if (string.Equals(match.Groups["state"].Value, "x", StringComparison.OrdinalIgnoreCase))
-            {
-                completed++;
-            }
+            section?.Add(line);
         }
 
-        return new GitHubAcceptanceCriteriaSummary(total, completed);
+        return section;
     }
 
     public static string ExtractExcerpt(string? markdown, int maxLength = DefaultMaxExcerptLength)

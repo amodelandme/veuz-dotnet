@@ -1,4 +1,4 @@
-export { SpecTicketsStage } from './SpecTicketsStage';
+export { TicketsStage } from './TicketsStage';
 export {
   KANBAN_COLUMNS,
   fetchGitHubBoard,
