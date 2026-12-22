@@ -8,6 +8,7 @@ namespace Veuz.Server.Docs;
 internal static class DocEndpoints
 {
     private static readonly JsonSerializerOptions SseJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly SemaphoreSlim DocWriteGate = new(1, 1);
 
     public static IEndpointRouteBuilder MapDocEndpoints(this IEndpointRouteBuilder app)
     {
@@ -78,16 +79,19 @@ internal static class DocEndpoints
                     "Only GLOSSARY.md and Markdown files inside docs/ or Docs/ can be edited here.");
             }
 
-            var previousContent = File.Exists(fullPath)
-                ? await File.ReadAllTextAsync(fullPath, ct)
-                : string.Empty;
-
-            await AtomicFileWriter.WriteUtf8Async(fullPath, request.Content, ct);
-
-            var editDiff = UnifiedDiff.Create(relativePath, previousContent, request.Content);
-            if (!string.IsNullOrEmpty(editDiff))
+            await DocWriteGate.WaitAsync(ct);
+            try
             {
-                await editQueueStore.RecordEditAsync(repo, relativePath, editDiff, ct);
+                var previousContent = File.Exists(fullPath)
+                    ? await File.ReadAllTextAsync(fullPath, ct)
+                    : string.Empty;
+
+                await AtomicFileWriter.WriteUtf8Async(fullPath, request.Content, ct);
+                await editQueueStore.RecordEditAsync(repo, relativePath, previousContent, request.Content, ct);
+            }
+            finally
+            {
+                DocWriteGate.Release();
             }
 
             return Results.Ok(new SaveDocResponse(relativePath, request.Content, DateTimeOffset.UtcNow));

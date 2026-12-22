@@ -8,9 +8,9 @@ interface AnnotatedMarkdownViewProps {
   content: string;
   threads: DocCommentThread[];
   busy: boolean;
-  onCreateComment: (block: MarkdownBlock, body: string) => Promise<void>;
-  onReply: (threadId: string, body: string) => Promise<void>;
-  onToggleStatus: (threadId: string, nextStatus: 'open' | 'resolved') => Promise<void>;
+  onCreateComment: (block: MarkdownBlock, body: string) => Promise<boolean>;
+  onReply: (threadId: string, body: string) => Promise<boolean>;
+  onToggleStatus: (threadId: string, nextStatus: 'open' | 'resolved') => Promise<boolean>;
 }
 
 /**
@@ -42,9 +42,11 @@ export function AnnotatedMarkdownView({
     if (!trimmed || busy) {
       return;
     }
-    await onCreateComment(block, trimmed);
-    setDraft('');
-    setComposingBlockId(null);
+    const ok = await onCreateComment(block, trimmed);
+    if (ok) {
+      setDraft('');
+      setComposingBlockId(null);
+    }
   }
 
   return (

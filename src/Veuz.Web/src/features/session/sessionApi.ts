@@ -22,7 +22,7 @@ export interface TranscriptEntry {
   skillIds?: string[] | null;
   handoffFrom?: RunnerModelRef | null;
   isError?: boolean;
-  status?: 'active' | 'settled' | string | null;
+  status?: 'active' | 'settled' | null;
   queuedFeedbackSummary?: string | null;
   createdAt: string;
 }

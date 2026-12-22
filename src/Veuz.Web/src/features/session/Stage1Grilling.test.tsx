@@ -11,20 +11,26 @@ const jsonResponse = (body: unknown, status = 200): Response =>
     headers: { 'Content-Type': 'application/json' },
   });
 
-function sseResponse(frames: string[]): Response {
+function createControlledSseResponse() {
   const encoder = new TextEncoder();
+  let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      for (const frame of frames) {
-        controller.enqueue(encoder.encode(frame));
-      }
-      controller.close();
+      streamController = controller;
     },
   });
-  return new Response(body, {
-    status: 200,
-    headers: { 'Content-Type': 'text/event-stream' },
-  });
+  return {
+    response: new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+    push(frame: string) {
+      streamController?.enqueue(encoder.encode(frame));
+    },
+    close() {
+      streamController?.close();
+    },
+  };
 }
 
 afterEach(() => {
@@ -154,11 +160,13 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
     });
   });
 
-  it('increments queued-changes badge for comments and raw edits, streams Live Send, refreshes ADR on file_change, and clears queue', async () => {
+  it('increments queued-changes badge for comments and raw edits, streams Live Send live, refreshes ADR on file_change, and clears queue', async () => {
     let adrContent = '# ADR-0001: Auth\n\nUse HS256.\n';
     let comments: DocCommentThread[] = [];
     let queuedEdits: string[] = [];
     let transcript: SessionState['transcript'] = [];
+    const liveSse = createControlledSseResponse();
+    let submittedPrompt = '';
 
     const buildSession = (): SessionState => ({
       sessionId: 'sess-live-1',
@@ -172,7 +180,9 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
       pendingHandoff: false,
       settledDecisions: [],
       queuedChanges: {
-        commentsCount: comments.filter((t) => t.status === 'open').reduce((acc, t) => acc + t.messages.filter((m) => !m.sentAt).length, 0),
+        commentsCount: comments
+          .filter((t) => t.status === 'open')
+          .reduce((acc, t) => acc + t.messages.filter((m) => !m.sentAt).length, 0),
         editsCount: queuedEdits.length,
         queuedEditPaths: [...queuedEdits],
       },
@@ -205,7 +215,9 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
         if (!queuedEdits.includes(body.path)) {
           queuedEdits = [...queuedEdits, body.path];
         }
-        return Promise.resolve(jsonResponse({ path: body.path, content: body.content, updatedAt: '2026-12-22T00:00:00Z' }));
+        return Promise.resolve(
+          jsonResponse({ path: body.path, content: body.content, updatedAt: '2026-12-22T00:00:00Z' }),
+        );
       }
       if (url.startsWith('/api/docs/comments?path=') && (!init?.method || init.method === 'GET')) {
         return Promise.resolve(jsonResponse({ threads: comments }));
@@ -245,44 +257,8 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
       }
       if (url.endsWith('/api/agent/runs/stream') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as { prompt: string; includeQueuedChanges?: boolean };
-        // Simulate Agent Runner editing the ADR on disk and clearing queued state.
-        adrContent = '# ADR-0001: Auth\n\nUse RS256 with automatic key rotation.\n';
-        comments = comments.map((t) => ({
-          ...t,
-          messages: t.messages.map((m) => ({ ...m, sentAt: '2026-12-22T00:05:00Z' })),
-        }));
-        queuedEdits = [];
-        transcript = [
-          ...transcript,
-          {
-            id: 'u-live',
-            role: 'user',
-            runner: 'codex',
-            model: 'o3',
-            text: body.prompt,
-            queuedFeedbackSummary: '1 comment · 1 edit',
-            createdAt: '2026-12-22T00:05:00Z',
-          },
-          {
-            id: 'a-live',
-            role: 'assistant',
-            runner: 'codex',
-            model: 'o3',
-            text: 'Applied your RS256 comment and updated ADR-0001.',
-            thinking: 'Applied ADR edits cleanly.',
-            changedFiles: ['docs/adr/0001-auth.md'],
-            status: 'active',
-            createdAt: '2026-12-22T00:05:01Z',
-          },
-        ];
-        return Promise.resolve(
-          sseResponse([
-            'event: thinking\ndata: {"kind":"thinking","text":"Applied ADR edits cleanly."}\n\n',
-            'event: file_change\ndata: {"kind":"file_change","changedFiles":["docs/adr/0001-auth.md"]}\n\n',
-            'event: text\ndata: {"kind":"text","text":"Applied your RS256 comment and updated ADR-0001."}\n\n',
-            'event: completed\ndata: {"kind":"completed","exitCode":0}\n\n',
-          ]),
-        );
+        submittedPrompt = body.prompt;
+        return Promise.resolve(liveSse.response);
       }
       return Promise.resolve(jsonResponse({}, 404));
     });
@@ -302,7 +278,7 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
     await user.type(screen.getByLabelText(/new inline comment/i), 'Switch to RS256.');
     await user.click(screen.getByRole('button', { name: /add comment/i }));
 
-    expect(await screen.findByText(/1 comment · 0 edits/i)).toBeInTheDocument();
+    expect(await screen.findByText(/1 comment · 0 edits queued/i)).toBeInTheDocument();
 
     // 2. Edit raw ADR -> badge increments to 1 comment · 1 edit.
     await user.click(screen.getByRole('tab', { name: 'Raw' }));
@@ -310,12 +286,12 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
     await user.clear(editor);
     await user.type(editor, '# ADR-0001: Auth\n\nUse RS256 draft.\n');
 
-    expect(await screen.findByText(/1 comment · 1 edit/i)).toBeInTheDocument();
+    expect(await screen.findByText(/1 comment · 1 edit queued/i)).toBeInTheDocument();
 
-    // Switch back to Preview to observe the ADR refresh after Live Send.
+    // Switch back to Preview to observe the ADR refresh while Live Send streams.
     await user.click(screen.getByRole('tab', { name: 'Preview' }));
 
-    // 3. Type prompt and click Live Send -> saves dirty edit, streams response, updates ADR, clears badge.
+    // 3. Type prompt and click Live Send -> saves dirty edit and opens live SSE stream.
     await user.type(screen.getByLabelText(/^prompt$/i), 'Finalize ADR-0001 with my feedback');
     await user.click(screen.getByRole('button', { name: /live send/i }));
 
@@ -329,8 +305,50 @@ describe('Stage 1 structured grilling transcript, queued-changes badge, and Live
       );
     });
 
-    expect(await screen.findByText('Applied your RS256 comment and updated ADR-0001.')).toBeInTheDocument();
+    // While the stream is STILL OPEN: optimistic user turn + Stop button are visible.
+    expect(await screen.findByText('Finalize ADR-0001 with my feedback')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^stop$/i })).toBeInTheDocument();
+
+    // Push incremental SSE frames while stream remains open.
+    liveSse.push('event: thinking\ndata: {"kind":"thinking","text":"Checking RS256 details"}\n\n');
+    liveSse.push('event: text\ndata: {"kind":"text","text":"Streaming live reply..."}\n\n');
+    expect(await screen.findByText('Streaming live reply...')).toBeInTheDocument();
+
+    // Simulate Agent Runner editing the ADR on disk mid-stream -> file_change refreshes ADR preview immediately.
+    adrContent = '# ADR-0001: Auth\n\nUse RS256 with automatic key rotation.\n';
+    liveSse.push('event: file_change\ndata: {"kind":"file_change","changedFiles":["docs/adr/0001-auth.md"]}\n\n');
     expect(await screen.findByText('Use RS256 with automatic key rotation.')).toBeInTheDocument();
+
+    // Now persist server state and close the stream.
+    comments = comments.map((t) => ({
+      ...t,
+      messages: t.messages.map((m) => ({ ...m, sentAt: '2026-12-22T00:05:00Z' })),
+    }));
+    queuedEdits = [];
+    transcript = [
+      {
+        id: 'u-live',
+        role: 'user',
+        runner: 'codex',
+        model: 'o3',
+        text: submittedPrompt,
+        queuedFeedbackSummary: '1 comment · 1 edit',
+        createdAt: '2026-12-22T00:05:00Z',
+      },
+      {
+        id: 'a-live',
+        role: 'assistant',
+        runner: 'codex',
+        model: 'o3',
+        text: 'Streaming live reply...',
+        thinking: 'Checking RS256 details',
+        changedFiles: ['docs/adr/0001-auth.md'],
+        status: 'active',
+        createdAt: '2026-12-22T00:05:01Z',
+      },
+    ];
+    liveSse.push('event: completed\ndata: {"kind":"completed","exitCode":0}\n\n');
+    liveSse.close();
 
     // Queue badge clears after Live Send completes, while the sent turn preserves what was batched.
     await waitFor(() => {

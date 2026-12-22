@@ -1,5 +1,3 @@
-using System.Text.Json;
-using Veuz.Server.FileSystem;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
 
@@ -37,7 +35,6 @@ public sealed record QueuedDocComment(
     string? BlockExcerpt,
     string Body);
 
-/// <summary>Persisted sidecar wrapper stored at <c>&lt;sessionDir&gt;/comments.json</c>.</summary>
 internal sealed record DocCommentsDocument(IReadOnlyList<DocCommentThread> Threads);
 
 /// <summary>
@@ -46,288 +43,222 @@ internal sealed record DocCommentsDocument(IReadOnlyList<DocCommentThread> Threa
 /// </summary>
 internal sealed class DocCommentStore(SessionStore sessionStore) : IDisposable
 {
-    private const string CommentsFileName = "comments.json";
+    public const string OpenStatus = "open";
+    public const string ResolvedStatus = "resolved";
+    public const string UserAuthor = "user";
+    public const string AgentAuthor = "agent";
+
     private const int MaxExcerptLength = 160;
+    private readonly SessionJsonSidecarStore<DocCommentsDocument> _sidecar = new(sessionStore, "comments.json");
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-    };
-
-    private readonly SemaphoreSlim _gate = new(1, 1);
-
-    public async Task<IReadOnlyList<DocCommentThread>> ListAsync(
+    public Task<IReadOnlyList<DocCommentThread>> ListAsync(
         TargetRepo repo,
         string? docPath,
-        CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var threads = await LoadUnlockedAsync(repo, ct);
-            if (string.IsNullOrWhiteSpace(docPath))
+        CancellationToken ct) =>
+        _sidecar.ReadAsync<IReadOnlyList<DocCommentThread>>(
+            repo,
+            doc =>
             {
-                return threads;
-            }
+                var threads = doc?.Threads ?? [];
+                return string.IsNullOrWhiteSpace(docPath)
+                    ? threads
+                    : threads.Where(t => string.Equals(t.DocPath, docPath, StringComparison.Ordinal)).ToArray();
+            },
+            ct);
 
-            return threads
-                .Where(t => string.Equals(t.DocPath, docPath, StringComparison.Ordinal))
-                .ToArray();
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task<DocCommentThread> CreateAsync(
+    public Task<DocCommentThread> CreateAsync(
         TargetRepo repo,
         string docPath,
         string blockId,
         string? headingPath,
         string? blockExcerpt,
         string body,
-        CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var existing = await LoadUnlockedAsync(repo, ct);
-            var now = DateTimeOffset.UtcNow;
-            var message = new DocCommentMessage(
-                Id: Guid.NewGuid().ToString("N"),
-                Author: "user",
-                Body: body.Trim(),
-                CreatedAt: now);
+        CancellationToken ct) =>
+        _sidecar.UpdateAsync(
+            repo,
+            doc =>
+            {
+                var existing = doc?.Threads ?? [];
+                var now = DateTimeOffset.UtcNow;
+                var message = new DocCommentMessage(
+                    Id: Guid.NewGuid().ToString("N"),
+                    Author: UserAuthor,
+                    Body: body.Trim(),
+                    CreatedAt: now);
 
-            var thread = new DocCommentThread(
-                Id: Guid.NewGuid().ToString("N"),
-                DocPath: docPath,
-                BlockId: blockId.Trim(),
-                HeadingPath: NormalizeOptional(headingPath),
-                BlockExcerpt: TruncateOptional(blockExcerpt, MaxExcerptLength),
-                Status: "open",
-                Messages: [message],
-                CreatedAt: now,
-                UpdatedAt: now);
+                var thread = new DocCommentThread(
+                    Id: Guid.NewGuid().ToString("N"),
+                    DocPath: docPath,
+                    BlockId: blockId.Trim(),
+                    HeadingPath: NormalizeOptional(headingPath),
+                    BlockExcerpt: TruncateOptional(blockExcerpt, MaxExcerptLength),
+                    Status: OpenStatus,
+                    Messages: [message],
+                    CreatedAt: now,
+                    UpdatedAt: now);
 
-            await SaveUnlockedAsync(repo, [.. existing, thread], ct);
-            return thread;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+                return (new DocCommentsDocument([.. existing, thread]), thread);
+            },
+            ct);
 
-    public async Task<DocCommentThread?> AddReplyAsync(
+    public Task<DocCommentThread?> AddReplyAsync(
         TargetRepo repo,
         string threadId,
         string body,
         string author,
-        CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var existing = await LoadUnlockedAsync(repo, ct);
-            var index = FindThreadIndex(existing, threadId);
-            if (index < 0)
+        CancellationToken ct) =>
+        _sidecar.UpdateAsync<DocCommentThread?>(
+            repo,
+            doc =>
             {
-                return null;
-            }
+                var existing = doc?.Threads ?? [];
+                var index = FindThreadIndex(existing, threadId);
+                if (index < 0)
+                {
+                    return (null, null);
+                }
 
-            var now = DateTimeOffset.UtcNow;
-            var reply = new DocCommentMessage(
-                Id: Guid.NewGuid().ToString("N"),
-                Author: author,
-                Body: body.Trim(),
-                CreatedAt: now,
-                SentAt: string.Equals(author, "agent", StringComparison.Ordinal) ? now : null);
+                var now = DateTimeOffset.UtcNow;
+                var reply = new DocCommentMessage(
+                    Id: Guid.NewGuid().ToString("N"),
+                    Author: author,
+                    Body: body.Trim(),
+                    CreatedAt: now,
+                    SentAt: string.Equals(author, AgentAuthor, StringComparison.Ordinal) ? now : null);
 
-            var target = existing[index];
-            var updated = target with
-            {
-                Messages = [.. target.Messages, reply],
-                UpdatedAt = now,
-            };
+                var target = existing[index];
+                var updated = target with
+                {
+                    Messages = [.. target.Messages, reply],
+                    UpdatedAt = now,
+                };
 
-            var next = existing.ToArray();
-            next[index] = updated;
-            await SaveUnlockedAsync(repo, next, ct);
-            return updated;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+                var next = existing.ToArray();
+                next[index] = updated;
+                return (new DocCommentsDocument(next), updated);
+            },
+            ct);
 
-    public async Task<DocCommentThread?> UpdateStatusAsync(
+    public Task<DocCommentThread?> UpdateStatusAsync(
         TargetRepo repo,
         string threadId,
         string status,
-        CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var existing = await LoadUnlockedAsync(repo, ct);
-            var index = FindThreadIndex(existing, threadId);
-            if (index < 0)
+        CancellationToken ct) =>
+        _sidecar.UpdateAsync<DocCommentThread?>(
+            repo,
+            doc =>
             {
-                return null;
-            }
-
-            var target = existing[index];
-            var updated = target with
-            {
-                Status = status,
-                UpdatedAt = DateTimeOffset.UtcNow,
-            };
-
-            var next = existing.ToArray();
-            next[index] = updated;
-            await SaveUnlockedAsync(repo, next, ct);
-            return updated;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task<IReadOnlyList<QueuedDocComment>> ListUnsentOpenCommentsAsync(
-        TargetRepo repo,
-        CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var threads = await LoadUnlockedAsync(repo, ct);
-            var unsent = new List<QueuedDocComment>();
-            foreach (var thread in threads)
-            {
-                if (!string.Equals(thread.Status, "open", StringComparison.Ordinal))
+                var existing = doc?.Threads ?? [];
+                var index = FindThreadIndex(existing, threadId);
+                if (index < 0)
                 {
-                    continue;
+                    return (null, null);
                 }
 
-                foreach (var message in thread.Messages)
+                var target = existing[index];
+                var updated = target with
                 {
-                    if (string.Equals(message.Author, "user", StringComparison.Ordinal) && message.SentAt is null)
+                    Status = status,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                };
+
+                var next = existing.ToArray();
+                next[index] = updated;
+                return (new DocCommentsDocument(next), updated);
+            },
+            ct);
+
+    public Task<IReadOnlyList<QueuedDocComment>> ListUnsentOpenCommentsAsync(
+        TargetRepo repo,
+        CancellationToken ct) =>
+        _sidecar.ReadAsync<IReadOnlyList<QueuedDocComment>>(
+            repo,
+            doc =>
+            {
+                var threads = doc?.Threads ?? [];
+                var unsent = new List<QueuedDocComment>();
+                foreach (var thread in threads)
+                {
+                    if (!string.Equals(thread.Status, OpenStatus, StringComparison.Ordinal))
                     {
-                        unsent.Add(new QueuedDocComment(
-                            thread.Id,
-                            message.Id,
-                            thread.DocPath,
-                            thread.HeadingPath,
-                            thread.BlockExcerpt,
-                            message.Body));
+                        continue;
+                    }
+
+                    foreach (var message in thread.Messages)
+                    {
+                        if (string.Equals(message.Author, UserAuthor, StringComparison.Ordinal) && message.SentAt is null)
+                        {
+                            unsent.Add(new QueuedDocComment(
+                                thread.Id,
+                                message.Id,
+                                thread.DocPath,
+                                thread.HeadingPath,
+                                thread.BlockExcerpt,
+                                message.Body));
+                        }
                     }
                 }
-            }
 
-            return unsent;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+                return unsent;
+            },
+            ct);
 
-    public async Task MarkMessagesSentAsync(
+    public Task MarkMessagesSentAsync(
         TargetRepo repo,
         IReadOnlyCollection<string> messageIds,
         CancellationToken ct)
     {
         if (messageIds.Count == 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var existing = await LoadUnlockedAsync(repo, ct);
-            if (existing.Count == 0)
+        return _sidecar.UpdateAsync(
+            repo,
+            doc =>
             {
-                return;
-            }
-
-            var idSet = new HashSet<string>(messageIds, StringComparer.Ordinal);
-            var now = DateTimeOffset.UtcNow;
-            var changed = false;
-            var updatedThreads = new DocCommentThread[existing.Count];
-
-            for (var i = 0; i < existing.Count; i++)
-            {
-                var thread = existing[i];
-                var threadChanged = false;
-                var updatedMessages = new DocCommentMessage[thread.Messages.Count];
-                for (var j = 0; j < thread.Messages.Count; j++)
+                var existing = doc?.Threads ?? [];
+                if (existing.Count == 0)
                 {
-                    var message = thread.Messages[j];
-                    if (message.SentAt is null && idSet.Contains(message.Id))
-                    {
-                        updatedMessages[j] = message with { SentAt = now };
-                        threadChanged = true;
-                        changed = true;
-                    }
-                    else
-                    {
-                        updatedMessages[j] = message;
-                    }
+                    return (null, false);
                 }
 
-                updatedThreads[i] = threadChanged
-                    ? thread with { Messages = updatedMessages, UpdatedAt = now }
-                    : thread;
-            }
+                var idSet = new HashSet<string>(messageIds, StringComparer.Ordinal);
+                var now = DateTimeOffset.UtcNow;
+                var changed = false;
+                var updatedThreads = new DocCommentThread[existing.Count];
 
-            if (changed)
-            {
-                await SaveUnlockedAsync(repo, updatedThreads, ct);
-            }
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+                for (var i = 0; i < existing.Count; i++)
+                {
+                    var thread = existing[i];
+                    var threadChanged = false;
+                    var updatedMessages = new DocCommentMessage[thread.Messages.Count];
+                    for (var j = 0; j < thread.Messages.Count; j++)
+                    {
+                        var message = thread.Messages[j];
+                        if (message.SentAt is null && idSet.Contains(message.Id))
+                        {
+                            updatedMessages[j] = message with { SentAt = now };
+                            threadChanged = true;
+                            changed = true;
+                        }
+                        else
+                        {
+                            updatedMessages[j] = message;
+                        }
+                    }
 
-    public void Dispose() => _gate.Dispose();
+                    updatedThreads[i] = threadChanged
+                        ? thread with { Messages = updatedMessages, UpdatedAt = now }
+                        : thread;
+                }
 
-    private async Task<IReadOnlyList<DocCommentThread>> LoadUnlockedAsync(TargetRepo repo, CancellationToken ct)
-    {
-        var path = GetCommentsFilePath(repo);
-        if (!File.Exists(path))
-        {
-            return [];
-        }
-
-        await using var stream = File.OpenRead(path);
-        var document = await JsonSerializer.DeserializeAsync<DocCommentsDocument>(stream, JsonOptions, ct);
-        return document?.Threads ?? [];
-    }
-
-    private Task SaveUnlockedAsync(TargetRepo repo, IReadOnlyList<DocCommentThread> threads, CancellationToken ct) =>
-        AtomicFileWriter.WriteStreamAsync(
-            GetCommentsFilePath(repo),
-            CommentsFileName,
-            (stream, token) => JsonSerializer.SerializeAsync(stream, new DocCommentsDocument(threads), JsonOptions, token),
+                return changed ? (new DocCommentsDocument(updatedThreads), true) : (null, false);
+            },
             ct);
-
-    private string GetCommentsFilePath(TargetRepo repo)
-    {
-        var sessionDir = sessionStore.GetSessionDirectory(repo);
-        if (!PathContainment.TryResolve(sessionDir, CommentsFileName, out var resolved))
-        {
-            throw new InvalidOperationException("Resolved comments sidecar path escaped the Session directory.");
-        }
-
-        return resolved;
     }
+
+    public void Dispose() => _sidecar.Dispose();
 
     private static int FindThreadIndex(IReadOnlyList<DocCommentThread> threads, string threadId)
     {

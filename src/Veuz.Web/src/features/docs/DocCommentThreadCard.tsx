@@ -5,8 +5,8 @@ import { SafeMarkdown } from './SafeMarkdown';
 interface DocCommentThreadCardProps {
   thread: DocCommentThread;
   busy: boolean;
-  onReply: (threadId: string, body: string) => Promise<void>;
-  onToggleStatus: (threadId: string, nextStatus: 'open' | 'resolved') => Promise<void>;
+  onReply: (threadId: string, body: string) => Promise<boolean>;
+  onToggleStatus: (threadId: string, nextStatus: 'open' | 'resolved') => Promise<boolean>;
 }
 
 /**
@@ -30,8 +30,10 @@ export function DocCommentThreadCard({
     if (!trimmed || busy) {
       return;
     }
-    await onReply(thread.id, trimmed);
-    setReplyDraft('');
+    const ok = await onReply(thread.id, trimmed);
+    if (ok) {
+      setReplyDraft('');
+    }
   }
 
   const messageList = (

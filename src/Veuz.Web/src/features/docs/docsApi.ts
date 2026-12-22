@@ -26,9 +26,12 @@ export interface DocChangedEvent {
   changeType: string;
 }
 
+export type DocCommentAuthor = 'user' | 'agent';
+export type DocCommentStatus = 'open' | 'resolved';
+
 export interface DocCommentMessage {
   id: string;
-  author: 'user' | 'agent' | string;
+  author: DocCommentAuthor;
   body: string;
   createdAt: string;
   sentAt?: string | null;
@@ -40,7 +43,7 @@ export interface DocCommentThread {
   blockId: string;
   headingPath?: string | null;
   blockExcerpt?: string | null;
-  status: 'open' | 'resolved' | string;
+  status: DocCommentStatus;
   messages: DocCommentMessage[];
   createdAt: string;
   updatedAt: string;

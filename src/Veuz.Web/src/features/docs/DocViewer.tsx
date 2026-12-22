@@ -31,8 +31,10 @@ const SELF_SAVE_SUPPRESSION_MS = 250;
 interface DocViewerProps {
   /** Changes when the user switches Target Repo, resetting selection and reconnecting SSE. */
   repoKey: string;
-  /** Incremented by Stage 1 Live Send when the Agent Runner modifies files or clears sent comments. */
+  /** Incremented only when the Agent Runner emits a file_change event for disk updates. */
   refreshToken?: number;
+  /** Incremented when Live Send clears queued comments without modifying document text. */
+  commentsRefreshToken?: number;
   /** Notifies Stage 1 whenever a comment or saved edit changes the server-side queue. */
   onQueueChanged?: () => void;
   /** Reports the relative path of an unsaved raw edit (or null when clean) for the queued badge. */
@@ -44,6 +46,7 @@ interface DocViewerProps {
 export function DocViewer({
   repoKey,
   refreshToken = 0,
+  commentsRefreshToken = 0,
   onQueueChanged,
   onDirtyPathChange,
   flushDirtyRef,
@@ -117,6 +120,24 @@ export function DocViewer({
     [],
   );
 
+  const refreshPathFromDisk = useCallback(
+    (path: string, signal?: AbortSignal) => {
+      if (isDirtyRef.current) {
+        setExternalChangePending(true);
+        return;
+      }
+      loadSelectedContent(path, signal).catch(() => {
+        // Keep current content on transient refresh failure.
+      });
+      if (modeRef.current === 'diff') {
+        loadDiff(path, '', false, signal).catch(() => {
+          // Ignore transient diff errors.
+        });
+      }
+    },
+    [loadSelectedContent, loadDiff],
+  );
+
   // Report unsaved raw edit path up to Stage 1 for the queued-changes badge.
   useEffect(() => {
     onDirtyPathChange?.(isDirty && selectedPath ? selectedPath : null);
@@ -169,7 +190,7 @@ export function DocViewer({
     return () => controller.abort();
   }, [selectedPath, repoKey, loadSelectedContent]);
 
-  // Refresh docs & comments when Live Send emits file_change or completes a queued batch.
+  // Refresh docs & content only when the Agent Runner actually emitted file_change events.
   useEffect(() => {
     if (refreshToken === 0) {
       return;
@@ -180,30 +201,32 @@ export function DocViewer({
     });
     const activePath = selectedPathRef.current;
     if (activePath) {
-      if (isDirtyRef.current) {
-        setExternalChangePending(true);
-        fetchDocComments(activePath, controller.signal)
-          .then((threads) => {
-            if (!controller.signal.aborted) {
-              setComments(threads);
-            }
-          })
-          .catch(() => {
-            // Ignore transient comment refresh failures.
-          });
-      } else {
-        loadSelectedContent(activePath, controller.signal).catch(() => {
-          // Keep current content on transient refresh failure.
-        });
-        if (modeRef.current === 'diff') {
-          loadDiff(activePath, '', false, controller.signal).catch(() => {
-            // Ignore transient diff errors.
-          });
-        }
-      }
+      refreshPathFromDisk(activePath, controller.signal);
     }
     return () => controller.abort();
-  }, [refreshToken, loadDocumentList, loadSelectedContent, loadDiff]);
+  }, [refreshToken, loadDocumentList, refreshPathFromDisk]);
+
+  // Refresh comment threads (e.g., clearing Queued pills) without falsely flagging disk conflicts.
+  useEffect(() => {
+    if (commentsRefreshToken === 0) {
+      return;
+    }
+    const activePath = selectedPathRef.current;
+    if (!activePath) {
+      return;
+    }
+    const controller = new AbortController();
+    fetchDocComments(activePath, controller.signal)
+      .then((threads) => {
+        if (!controller.signal.aborted && selectedPathRef.current === activePath) {
+          setComments(threads);
+        }
+      })
+      .catch(() => {
+        // Ignore transient comment refresh errors.
+      });
+    return () => controller.abort();
+  }, [commentsRefreshToken]);
 
   // Refresh diff when viewing Diff mode.
   useEffect(() => {
@@ -249,18 +272,7 @@ export function DocViewer({
           return;
         }
 
-        if (isDirtyRef.current) {
-          setExternalChangePending(true);
-        } else {
-          loadSelectedContent(payload.path).catch(() => {
-            // Keep current content on transient refresh failure.
-          });
-          if (modeRef.current === 'diff') {
-            loadDiff(payload.path, '', false).catch(() => {
-              // Ignore transient diff errors.
-            });
-          }
-        }
+        refreshPathFromDisk(payload.path);
       }
     };
 
@@ -269,7 +281,7 @@ export function DocViewer({
       source.removeEventListener('doc_changed', handleDocChanged);
       source.close();
     };
-  }, [repoKey, loadDocumentList, loadSelectedContent, loadDiff]);
+  }, [repoKey, loadDocumentList, refreshPathFromDisk]);
 
   const persistCurrentDraft = useCallback(async (): Promise<boolean> => {
     const activePath = selectedPathRef.current;
@@ -282,19 +294,24 @@ export function DocViewer({
     try {
       const saved = await saveDocContent(activePath, draftContentRef.current);
       lastSaveRef.current = { path: activePath, timestamp: Date.now() };
-      setSavedContent(saved.content);
-      setDraftContent(saved.content);
-      isDirtyRef.current = false;
-      setExternalChangePending(false);
-      onQueueChanged?.();
-      // When already on Diff mode, flipping isDirty -> false triggers the diff effect automatically.
-      if (modeRef.current !== 'diff') {
-        fetchDocDiff(activePath)
-          .then((updatedDiff) => setDiff(updatedDiff))
-          .catch(() => {
-            // Non-fatal if diff preview isn't active.
-          });
+      if (selectedPathRef.current === activePath) {
+        setSavedContent(saved.content);
+        setDraftContent(saved.content);
+        isDirtyRef.current = false;
+        setExternalChangePending(false);
+        if (modeRef.current !== 'diff') {
+          fetchDocDiff(activePath)
+            .then((updatedDiff) => {
+              if (selectedPathRef.current === activePath) {
+                setDiff(updatedDiff);
+              }
+            })
+            .catch(() => {
+              // Non-fatal if diff preview isn't active.
+            });
+        }
       }
+      onQueueChanged?.();
       return true;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -333,55 +350,69 @@ export function DocViewer({
     }
   }
 
-  async function handleCreateComment(block: MarkdownBlock, body: string) {
-    if (!selectedPath) {
-      return;
-    }
+  async function runCommentMutation(
+    activePath: string,
+    action: () => Promise<DocCommentThread>,
+    apply: (thread: DocCommentThread) => void,
+  ): Promise<boolean> {
     setCommentBusy(true);
     setError(null);
     try {
-      const created = await createDocComment({
-        path: selectedPath,
-        blockId: block.id,
-        headingPath: block.headingPath,
-        blockExcerpt: block.excerpt,
-        body,
-      });
-      setComments((prev) => [...prev, created]);
+      const result = await action();
+      if (selectedPathRef.current === activePath) {
+        apply(result);
+      }
       onQueueChanged?.();
+      return true;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setCommentBusy(false);
     }
   }
 
-  async function handleReplyComment(threadId: string, body: string) {
-    setCommentBusy(true);
-    setError(null);
-    try {
-      const updated = await replyToDocComment(threadId, body);
-      setComments((prev) => prev.map((thread) => (thread.id === threadId ? updated : thread)));
-      onQueueChanged?.();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCommentBusy(false);
+  function handleCreateComment(block: MarkdownBlock, body: string): Promise<boolean> {
+    const activePath = selectedPathRef.current;
+    if (!activePath) {
+      return Promise.resolve(false);
     }
+    return runCommentMutation(
+      activePath,
+      () =>
+        createDocComment({
+          path: activePath,
+          blockId: block.id,
+          headingPath: block.headingPath,
+          blockExcerpt: block.excerpt,
+          body,
+        }),
+      (created) => setComments((prev) => [...prev, created]),
+    );
   }
 
-  async function handleToggleCommentStatus(threadId: string, nextStatus: 'open' | 'resolved') {
-    setCommentBusy(true);
-    setError(null);
-    try {
-      const updated = await updateDocCommentStatus(threadId, nextStatus);
-      setComments((prev) => prev.map((thread) => (thread.id === threadId ? updated : thread)));
-      onQueueChanged?.();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCommentBusy(false);
+  function handleReplyComment(threadId: string, body: string): Promise<boolean> {
+    const activePath = selectedPathRef.current;
+    if (!activePath) {
+      return Promise.resolve(false);
     }
+    return runCommentMutation(
+      activePath,
+      () => replyToDocComment(threadId, body),
+      (updated) => setComments((prev) => prev.map((thread) => (thread.id === threadId ? updated : thread))),
+    );
+  }
+
+  function handleToggleCommentStatus(threadId: string, nextStatus: 'open' | 'resolved'): Promise<boolean> {
+    const activePath = selectedPathRef.current;
+    if (!activePath) {
+      return Promise.resolve(false);
+    }
+    return runCommentMutation(
+      activePath,
+      () => updateDocCommentStatus(threadId, nextStatus),
+      (updated) => setComments((prev) => prev.map((thread) => (thread.id === threadId ? updated : thread))),
+    );
   }
 
   return (
@@ -462,6 +493,7 @@ export function DocViewer({
           </div>
         ) : mode === 'preview' ? (
           <AnnotatedMarkdownView
+            key={selectedPath}
             content={draftContent}
             threads={comments}
             busy={commentBusy}

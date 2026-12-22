@@ -92,7 +92,7 @@ describe('Stage 1 block-anchored inline ADR comment threads', () => {
           blockExcerpt?: string;
           body: string;
         };
-        const created = {
+        const created: DocCommentThread = {
           id: 'thr-new',
           docPath: body.path,
           blockId: body.blockId,
@@ -124,7 +124,7 @@ describe('Stage 1 block-anchored inline ADR comment threads', () => {
                   ...t.messages,
                   {
                     id: 'm-reply',
-                    author: 'user',
+                    author: 'user' as const,
                     body: body.body,
                     createdAt: '2026-12-22T00:04:00Z',
                     sentAt: null,
@@ -137,7 +137,7 @@ describe('Stage 1 block-anchored inline ADR comment threads', () => {
       }
       if (url.startsWith('/api/docs/comments/') && init?.method === 'PATCH') {
         const id = url.split('/').pop()!;
-        const body = JSON.parse(String(init.body)) as { status: string };
+        const body = JSON.parse(String(init.body)) as { status: 'open' | 'resolved' };
         threads = threads.map((t) => (t.id === id ? { ...t, status: body.status } : t));
         return Promise.resolve(jsonResponse(threads.find((t) => t.id === id)));
       }
@@ -259,5 +259,72 @@ describe('Stage 1 block-anchored inline ADR comment threads', () => {
     expect(await screen.findByText(/evil/i)).toBeInTheDocument();
     expect(container.querySelector('script')).toBeNull();
     expect(screen.queryByRole('link', { name: 'evil' })).toBeNull();
+  });
+
+  it('does not hijack shifted comments onto horizontal rules and preserves draft when POST fails', async () => {
+    const markdownWithHr = ['# Auth', '', '***', '', '## Decision', '', 'Enforce RS256 signing.'].join('\n');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url === '/api/docs') {
+          return Promise.resolve(
+            jsonResponse({ documents: [{ path: 'docs/adr/0001-auth.md', name: '0001-auth.md', kind: 'adr' }] }),
+          );
+        }
+        if (url.startsWith('/api/docs/content?path=')) {
+          return Promise.resolve(jsonResponse({ path: 'docs/adr/0001-auth.md', content: markdownWithHr }));
+        }
+        if (url.startsWith('/api/docs/comments?path=')) {
+          return Promise.resolve(
+            jsonResponse({
+              threads: [
+                {
+                  id: 'thr-shifted',
+                  docPath: 'docs/adr/0001-auth.md',
+                  blockId: 'stale-block-id',
+                  headingPath: 'Decision',
+                  blockExcerpt: 'Use Auth tokens with RS256.',
+                  status: 'open',
+                  messages: [
+                    {
+                      id: 'm1',
+                      author: 'user',
+                      body: 'Stays under Decision, not on horizontal rule.',
+                      createdAt: '2026-12-22T00:00:00Z',
+                      sentAt: null,
+                    },
+                  ],
+                  createdAt: '2026-12-22T00:00:00Z',
+                  updatedAt: '2026-12-22T00:00:00Z',
+                },
+              ],
+            }),
+          );
+        }
+        if (url === '/api/docs/comments' && init?.method === 'POST') {
+          return Promise.resolve(jsonResponse({ title: 'Disk error' }, 500));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const user = userEvent.setup();
+    const { container } = render(<DocViewer repoKey="repo-1" />);
+
+    expect(await screen.findByText('Stays under Decision, not on horizontal rule.')).toBeInTheDocument();
+    const hrBlock = container.querySelector('hr')?.closest('.annotated-block');
+    expect(hrBlock).not.toBeNull();
+    expect(within(hrBlock as HTMLElement).queryByText('Stays under Decision, not on horizontal rule.')).toBeNull();
+
+    // Failed comment POST shows alert AND preserves typed text in the composer.
+    const commentBtn = screen.getByRole('button', { name: /comment on "enforce rs256 signing\."/i });
+    await user.click(commentBtn);
+    const composer = screen.getByLabelText(/new inline comment/i);
+    await user.type(composer, 'Do not lose this draft.');
+    await user.click(screen.getByRole('button', { name: /add comment/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/disk error/i);
+    expect(screen.getByLabelText(/new inline comment/i)).toHaveValue('Do not lose this draft.');
   });
 });

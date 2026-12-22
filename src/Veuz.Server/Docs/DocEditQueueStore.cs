@@ -1,13 +1,18 @@
-using System.Text.Json;
-using Veuz.Server.FileSystem;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Docs;
 
-/// <summary>An unsent raw ADR / GLOSSARY edit tracked externally for Stage 1 Live Send.</summary>
+/// <summary>
+/// An unsent raw ADR / GLOSSARY edit tracked externally for Stage 1 Live Send.
+/// Preserves the pre-queue <see cref="BaselineContent"/> so multiple saves before Live Send
+/// produce a cumulative diff (and reverting removes the entry), and tags each save with a
+/// <see cref="RevisionId"/> so edits saved during a streaming turn are never cleared by that turn.
+/// </summary>
 public sealed record QueuedDocEdit(
+    string RevisionId,
     string DocPath,
+    string BaselineContent,
     string Diff,
     DateTimeOffset UpdatedAt);
 
@@ -20,119 +25,86 @@ internal sealed record QueuedDocEditsDocument(IReadOnlyList<QueuedDocEdit> Edits
 /// </summary>
 internal sealed class DocEditQueueStore(SessionStore sessionStore) : IDisposable
 {
-    private const string QueueFileName = "queued-edits.json";
+    private readonly SessionJsonSidecarStore<QueuedDocEditsDocument> _sidecar = new(sessionStore, "queued-edits.json");
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-    };
+    public Task<IReadOnlyList<QueuedDocEdit>> ListAsync(TargetRepo repo, CancellationToken ct) =>
+        _sidecar.ReadAsync<IReadOnlyList<QueuedDocEdit>>(repo, doc => doc?.Edits ?? [], ct);
 
-    private readonly SemaphoreSlim _gate = new(1, 1);
-
-    public async Task<IReadOnlyList<QueuedDocEdit>> ListAsync(TargetRepo repo, CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            return await LoadUnlockedAsync(repo, ct);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task RecordEditAsync(
+    public Task RecordEditAsync(
         TargetRepo repo,
         string docPath,
-        string diff,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(diff))
-        {
-            return;
-        }
-
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var existing = await LoadUnlockedAsync(repo, ct);
-            var now = DateTimeOffset.UtcNow;
-            var next = existing
-                .Where(e => !string.Equals(e.DocPath, docPath, StringComparison.Ordinal))
-                .Append(new QueuedDocEdit(docPath, diff, now))
-                .ToArray();
-
-            await SaveUnlockedAsync(repo, next, ct);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task ClearAsync(
-        TargetRepo repo,
-        IReadOnlyCollection<string> sentDocPaths,
-        CancellationToken ct)
-    {
-        if (sentDocPaths.Count == 0)
-        {
-            return;
-        }
-
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var existing = await LoadUnlockedAsync(repo, ct);
-            if (existing.Count == 0)
+        string previousContent,
+        string newContent,
+        CancellationToken ct) =>
+        _sidecar.UpdateAsync(
+            repo,
+            doc =>
             {
-                return;
-            }
+                var existing = doc?.Edits ?? [];
+                var prior = existing.FirstOrDefault(e => string.Equals(e.DocPath, docPath, StringComparison.Ordinal));
+                var baseline = prior?.BaselineContent ?? previousContent;
+                var cumulativeDiff = UnifiedDiff.Create(docPath, baseline, newContent);
 
-            var sentSet = new HashSet<string>(sentDocPaths, StringComparer.Ordinal);
-            var remaining = existing
-                .Where(e => !sentSet.Contains(e.DocPath))
-                .ToArray();
+                var others = existing
+                    .Where(e => !string.Equals(e.DocPath, docPath, StringComparison.Ordinal));
 
-            await SaveUnlockedAsync(repo, remaining, ct);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+                if (string.IsNullOrEmpty(cumulativeDiff))
+                {
+                    if (prior is null)
+                    {
+                        return (null, false);
+                    }
 
-    public void Dispose() => _gate.Dispose();
+                    return (new QueuedDocEditsDocument(others.ToArray()), true);
+                }
 
-    private async Task<IReadOnlyList<QueuedDocEdit>> LoadUnlockedAsync(TargetRepo repo, CancellationToken ct)
-    {
-        var path = GetQueueFilePath(repo);
-        if (!File.Exists(path))
-        {
-            return [];
-        }
+                var updated = new QueuedDocEdit(
+                    RevisionId: Guid.NewGuid().ToString("N"),
+                    DocPath: docPath,
+                    BaselineContent: baseline,
+                    Diff: cumulativeDiff,
+                    UpdatedAt: DateTimeOffset.UtcNow);
 
-        await using var stream = File.OpenRead(path);
-        var document = await JsonSerializer.DeserializeAsync<QueuedDocEditsDocument>(stream, JsonOptions, ct);
-        return document?.Edits ?? [];
-    }
-
-    private Task SaveUnlockedAsync(TargetRepo repo, IReadOnlyList<QueuedDocEdit> edits, CancellationToken ct) =>
-        AtomicFileWriter.WriteStreamAsync(
-            GetQueueFilePath(repo),
-            QueueFileName,
-            (stream, token) => JsonSerializer.SerializeAsync(stream, new QueuedDocEditsDocument(edits), JsonOptions, token),
+                return (new QueuedDocEditsDocument(others.Append(updated).ToArray()), true);
+            },
             ct);
 
-    private string GetQueueFilePath(TargetRepo repo)
+    /// <summary>
+    /// Clears only queued edits whose <see cref="QueuedDocEdit.RevisionId"/> matches the snapshot
+    /// sent to the Agent Runner, preserving any newer edits saved while the turn was streaming.
+    /// </summary>
+    public Task ClearMatchingRevisionsAsync(
+        TargetRepo repo,
+        IReadOnlyDictionary<string, string> sentEditRevisions,
+        CancellationToken ct)
     {
-        var sessionDir = sessionStore.GetSessionDirectory(repo);
-        if (!PathContainment.TryResolve(sessionDir, QueueFileName, out var resolved))
+        if (sentEditRevisions.Count == 0)
         {
-            throw new InvalidOperationException("Resolved queued edits sidecar path escaped the Session directory.");
+            return Task.CompletedTask;
         }
 
-        return resolved;
+        return _sidecar.UpdateAsync(
+            repo,
+            doc =>
+            {
+                var existing = doc?.Edits ?? [];
+                if (existing.Count == 0)
+                {
+                    return (null, false);
+                }
+
+                var remaining = existing
+                    .Where(e =>
+                        !sentEditRevisions.TryGetValue(e.DocPath, out var sentRevision)
+                        || !string.Equals(e.RevisionId, sentRevision, StringComparison.Ordinal))
+                    .ToArray();
+
+                return remaining.Length == existing.Count
+                    ? (null, false)
+                    : (new QueuedDocEditsDocument(remaining), true);
+            },
+            ct);
     }
+
+    public void Dispose() => _sidecar.Dispose();
 }

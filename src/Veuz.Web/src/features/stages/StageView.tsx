@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocViewer } from '../docs';
 import {
   SessionTranscriptPanel,
+  type PendingUserTurn,
   type SendPromptOptions,
   type SessionState,
   type StreamingTurn,
 } from '../session';
+import { formatQueuedSummary } from '../session/SessionTranscriptPanel';
 import type { Stage } from './stages';
 
 interface StageViewProps {
@@ -14,8 +16,10 @@ interface StageViewProps {
   session: SessionState | null;
   sessionLoading: boolean;
   sessionError: string | null;
+  pendingUserTurn: PendingUserTurn | null;
   streamingTurn: StreamingTurn | null;
   docRefreshToken: number;
+  commentsRefreshToken: number;
   onSendPrompt: (prompt: string, options?: SendPromptOptions) => Promise<void>;
   onRefreshSession: () => Promise<SessionState | null>;
   onToggleTurnStatus: (entryId: string, nextStatus: 'active' | 'settled') => Promise<void>;
@@ -30,8 +34,10 @@ export function StageView({
   session,
   sessionLoading,
   sessionError,
+  pendingUserTurn,
   streamingTurn,
   docRefreshToken,
+  commentsRefreshToken,
   onSendPrompt,
   onRefreshSession,
   onToggleTurnStatus,
@@ -39,6 +45,8 @@ export function StageView({
   onStopTurn,
 }: StageViewProps) {
   const [dirtyEditPath, setDirtyEditPath] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const flushDirtyRef = useRef<(() => Promise<boolean>) | null>(null);
 
   useEffect(() => {
@@ -61,16 +69,37 @@ export function StageView({
   }, [onRefreshSession]);
 
   const handleLiveSend = useCallback(
-    async (prompt: string) => {
-      if (flushDirtyRef.current) {
-        const saved = await flushDirtyRef.current();
-        if (!saved) {
-          return;
-        }
+    async (prompt: string): Promise<boolean> => {
+      if (submittingRef.current) {
+        return false;
       }
 
-      const includeQueuedChanges = queuedCommentsCount > 0 || queuedEditsCount > 0;
-      await onSendPrompt(prompt, { includeQueuedChanges });
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        if (flushDirtyRef.current) {
+          const saved = await flushDirtyRef.current();
+          if (!saved) {
+            return false;
+          }
+        }
+
+        const includeQueuedChanges = queuedCommentsCount > 0 || queuedEditsCount > 0;
+        const queuedFeedbackSummary = includeQueuedChanges
+          ? formatQueuedSummary(queuedCommentsCount, queuedEditsCount)
+          : null;
+
+        // Release submitting lock before awaiting the long-lived SSE stream (isStreaming takes over).
+        submittingRef.current = false;
+        setSubmitting(false);
+        void onSendPrompt(prompt, { includeQueuedChanges, queuedFeedbackSummary });
+        return true;
+      } finally {
+        if (submittingRef.current) {
+          submittingRef.current = false;
+          setSubmitting(false);
+        }
+      }
     },
     [onSendPrompt, queuedCommentsCount, queuedEditsCount],
   );
@@ -89,12 +118,12 @@ export function StageView({
             session={session}
             loading={sessionLoading}
             error={sessionError}
+            pendingUserTurn={pendingUserTurn}
             streamingTurn={streamingTurn}
+            submitting={submitting}
             queuedCommentsCount={queuedCommentsCount}
             queuedEditsCount={queuedEditsCount}
-            onLiveSend={(prompt) => {
-              void handleLiveSend(prompt);
-            }}
+            onLiveSend={handleLiveSend}
             onToggleTurnStatus={(entryId, nextStatus) => {
               void onToggleTurnStatus(entryId, nextStatus);
             }}
@@ -104,6 +133,7 @@ export function StageView({
           <DocViewer
             repoKey={repoKey}
             refreshToken={docRefreshToken}
+            commentsRefreshToken={commentsRefreshToken}
             onQueueChanged={handleQueueChanged}
             onDirtyPathChange={setDirtyEditPath}
             flushDirtyRef={flushDirtyRef}

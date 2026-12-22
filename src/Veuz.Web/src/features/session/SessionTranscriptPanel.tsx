@@ -1,30 +1,32 @@
 import { useState, type FormEvent } from 'react';
 import { SafeMarkdown } from '../docs';
 import { OnboardingBanner } from './OnboardingBanner';
-import type { SessionState, TranscriptEntry } from './sessionApi';
-import type { StreamingTurn } from './useSession';
+import type { SessionState, TranscriptEntry, TranscriptToolCall } from './sessionApi';
+import type { PendingUserTurn, StreamingTurn } from './useSession';
 
 interface SessionTranscriptPanelProps {
   session: SessionState | null;
   loading: boolean;
   error: string | null;
+  pendingUserTurn: PendingUserTurn | null;
   streamingTurn: StreamingTurn | null;
+  submitting: boolean;
   queuedCommentsCount: number;
   queuedEditsCount: number;
-  onLiveSend: (prompt: string) => void;
+  onLiveSend: (prompt: string) => Promise<boolean>;
   onToggleTurnStatus: (entryId: string, nextStatus: 'active' | 'settled') => void;
   onStartOnboarding: () => void;
   onStopTurn: () => void;
 }
 
-function formatQueuedSummary(commentsCount: number, editsCount: number): string {
+export function formatQueuedSummary(commentsCount: number, editsCount: number): string {
   const commentLabel = commentsCount === 1 ? '1 comment' : `${commentsCount} comments`;
   const editLabel = editsCount === 1 ? '1 edit' : `${editsCount} edits`;
   return `${commentLabel} · ${editLabel}`;
 }
 
-function formatTraceSummary(entry: Pick<TranscriptEntry, 'thinking' | 'toolCalls'>): string {
-  const toolCount = entry.toolCalls?.length ?? 0;
+function formatTraceSummary(toolCalls?: TranscriptToolCall[] | null): string {
+  const toolCount = toolCalls?.length ?? 0;
   if (toolCount > 0) {
     const toolWord = toolCount === 1 ? '1 tool call' : `${toolCount} tool calls`;
     return `Raw Thinking Trace (${toolWord})`;
@@ -32,11 +34,59 @@ function formatTraceSummary(entry: Pick<TranscriptEntry, 'thinking' | 'toolCalls
   return 'Raw Thinking Trace';
 }
 
+function TurnTraceAndArtifacts({
+  thinking,
+  toolCalls,
+  changedFiles,
+}: Pick<TranscriptEntry, 'thinking' | 'toolCalls' | 'changedFiles'>) {
+  const hasTrace = Boolean(thinking) || Boolean(toolCalls && toolCalls.length > 0);
+  const hasChangedFiles = Boolean(changedFiles && changedFiles.length > 0);
+
+  if (!hasTrace && !hasChangedFiles) {
+    return null;
+  }
+
+  return (
+    <>
+      {hasTrace ? (
+        <details className="transcript-turn__trace">
+          <summary className="transcript-turn__trace-summary">{formatTraceSummary(toolCalls)}</summary>
+          <div className="transcript-turn__trace-content">
+            {thinking ? <pre className="transcript-turn__thinking-pre">{thinking}</pre> : null}
+            {toolCalls && toolCalls.length > 0 ? (
+              <ul className="transcript-turn__tool-list">
+                {toolCalls.map((call, index) => (
+                  <li key={`${call.toolName}-${index}`} className="transcript-turn__tool-item">
+                    <span className="badge">{call.toolName}</span>
+                    {call.summary ? <code className="transcript-turn__tool-summary">{call.summary}</code> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </details>
+      ) : null}
+
+      {hasChangedFiles ? (
+        <div className="transcript-turn__artifacts">
+          {changedFiles!.map((file) => (
+            <span key={file} className="badge badge--accent">
+              {file}
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function SessionTranscriptPanel({
   session,
   loading,
   error,
+  pendingUserTurn,
   streamingTurn,
+  submitting,
   queuedCommentsCount,
   queuedEditsCount,
   onLiveSend,
@@ -46,16 +96,20 @@ export function SessionTranscriptPanel({
 }: SessionTranscriptPanelProps) {
   const [draft, setDraft] = useState('');
   const isStreaming = streamingTurn !== null;
+  const busy = isStreaming || submitting;
   const hasQueuedFeedback = queuedCommentsCount > 0 || queuedEditsCount > 0;
-  const canSend = Boolean(session) && !isStreaming && (Boolean(draft.trim()) || hasQueuedFeedback);
+  const canSend = Boolean(session) && !busy && (Boolean(draft.trim()) || hasQueuedFeedback);
 
-  function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!canSend) {
       return;
     }
-    onLiveSend(draft.trim());
-    setDraft('');
+    const promptToSend = draft.trim();
+    const dispatched = await onLiveSend(promptToSend);
+    if (dispatched) {
+      setDraft('');
+    }
   }
 
   const contextFiles: string[] = [];
@@ -95,7 +149,7 @@ export function SessionTranscriptPanel({
       {session ? (
         <OnboardingBanner
           onboarding={session.onboarding}
-          busy={isStreaming}
+          busy={busy}
           onStartOnboarding={onStartOnboarding}
         />
       ) : null}
@@ -124,7 +178,7 @@ export function SessionTranscriptPanel({
       <div className="transcript-panel__list">
         {loading && !session ? (
           <div className="doc-viewer__empty">Loading Session transcript…</div>
-        ) : session && session.transcript.length === 0 && !streamingTurn ? (
+        ) : session && session.transcript.length === 0 && !pendingUserTurn && !streamingTurn ? (
           <div className="doc-viewer__empty">
             Start grilling below. Turns, settled decisions, and inline ADR comments are stored externally in your veuz-dotnet Session folder.
           </div>
@@ -138,7 +192,6 @@ export function SessionTranscriptPanel({
               const isAssistant = entry.role === 'assistant';
               const isSettled = isAssistant && entry.status === 'settled';
               const showStatusControls = isAssistant && !entry.isError;
-              const hasTrace = Boolean(entry.thinking) || Boolean(entry.toolCalls && entry.toolCalls.length > 0);
 
               return (
                 <article
@@ -183,7 +236,7 @@ export function SessionTranscriptPanel({
                         <button
                           type="button"
                           className="button button--compact"
-                          disabled={isStreaming}
+                          disabled={busy}
                           onClick={() => onToggleTurnStatus(entry.id, isSettled ? 'active' : 'settled')}
                         >
                           {isSettled ? 'Reopen' : 'Mark Settled'}
@@ -200,46 +253,41 @@ export function SessionTranscriptPanel({
                     )}
                   </div>
 
-                  {hasTrace ? (
-                    <details className="transcript-turn__trace">
-                      <summary className="transcript-turn__trace-summary">
-                        {formatTraceSummary(entry)}
-                      </summary>
-                      <div className="transcript-turn__trace-content">
-                        {entry.thinking ? <pre className="transcript-turn__thinking-pre">{entry.thinking}</pre> : null}
-                        {entry.toolCalls && entry.toolCalls.length > 0 ? (
-                          <ul className="transcript-turn__tool-list">
-                            {entry.toolCalls.map((call, index) => (
-                              <li key={`${call.toolName}-${index}`} className="transcript-turn__tool-item">
-                                <span className="badge">{call.toolName}</span>
-                                {call.summary ? (
-                                  <code className="transcript-turn__tool-summary">{call.summary}</code>
-                                ) : null}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                      </div>
-                    </details>
-                  ) : null}
-
-                  {entry.changedFiles && entry.changedFiles.length > 0 ? (
-                    <div className="transcript-turn__artifacts">
-                      {entry.changedFiles.map((file) => (
-                        <span key={file} className="badge badge--accent">
-                          {file}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
+                  <TurnTraceAndArtifacts
+                    thinking={entry.thinking ?? null}
+                    toolCalls={entry.toolCalls ?? null}
+                    changedFiles={entry.changedFiles ?? null}
+                  />
                 </article>
               );
             })}
+
+            {pendingUserTurn ? (
+              <article className="transcript-turn transcript-turn--user">
+                <div className="transcript-turn__meta">
+                  <div className="transcript-turn__meta-left">
+                    <span className="badge">Q{questionIndex + 1}</span>
+                    <strong>You</strong>
+                    <span className="badge">
+                      {pendingUserTurn.runner}
+                      {pendingUserTurn.model ? ` · ${pendingUserTurn.model}` : ''}
+                    </span>
+                    {pendingUserTurn.queuedFeedbackSummary ? (
+                      <span className="badge badge--warn">Batched: {pendingUserTurn.queuedFeedbackSummary}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="transcript-turn__body">
+                  <p className="transcript-turn__user-text">{pendingUserTurn.text}</p>
+                </div>
+              </article>
+            ) : null}
 
             {streamingTurn ? (
               <article className="transcript-turn transcript-turn--assistant transcript-turn--streaming">
                 <div className="transcript-turn__meta">
                   <div className="transcript-turn__meta-left">
+                    <span className="badge">Q{questionIndex + (pendingUserTurn ? 1 : 0)}</span>
                     <strong>Agent</strong>
                     <span className="badge">
                       {streamingTurn.runner}
@@ -260,40 +308,11 @@ export function SessionTranscriptPanel({
                   )}
                 </div>
 
-                {streamingTurn.thinking || streamingTurn.toolCalls.length > 0 ? (
-                  <details className="transcript-turn__trace">
-                    <summary className="transcript-turn__trace-summary">
-                      {formatTraceSummary(streamingTurn)}
-                    </summary>
-                    <div className="transcript-turn__trace-content">
-                      {streamingTurn.thinking ? (
-                        <pre className="transcript-turn__thinking-pre">{streamingTurn.thinking}</pre>
-                      ) : null}
-                      {streamingTurn.toolCalls.length > 0 ? (
-                        <ul className="transcript-turn__tool-list">
-                          {streamingTurn.toolCalls.map((call, index) => (
-                            <li key={`${call.toolName}-${index}`} className="transcript-turn__tool-item">
-                              <span className="badge">{call.toolName}</span>
-                              {call.summary ? (
-                                <code className="transcript-turn__tool-summary">{call.summary}</code>
-                              ) : null}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  </details>
-                ) : null}
-
-                {streamingTurn.changedFiles.length > 0 ? (
-                  <div className="transcript-turn__artifacts">
-                    {streamingTurn.changedFiles.map((file) => (
-                      <span key={file} className="badge badge--accent">
-                        {file}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
+                <TurnTraceAndArtifacts
+                  thinking={streamingTurn.thinking || null}
+                  toolCalls={streamingTurn.toolCalls}
+                  changedFiles={streamingTurn.changedFiles}
+                />
               </article>
             ) : null}
           </>
@@ -309,7 +328,7 @@ export function SessionTranscriptPanel({
           </div>
         ) : null}
 
-        <form className="transcript-panel__composer" onSubmit={handleSubmit}>
+        <form className="transcript-panel__composer" onSubmit={(event) => void handleSubmit(event)}>
           <label className="sr-only" htmlFor="session-prompt-input">
             Prompt
           </label>
@@ -324,12 +343,12 @@ export function SessionTranscriptPanel({
                 : 'Send a grilling reply to the active Agent Runner…'
             }
             value={draft}
-            disabled={!session || isStreaming}
+            disabled={!session || busy}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                handleSubmit(event);
+                void handleSubmit(event);
               }
             }}
           />
@@ -339,7 +358,7 @@ export function SessionTranscriptPanel({
             </button>
           ) : (
             <button type="submit" className="button button--primary" disabled={!canSend}>
-              Live Send
+              {submitting ? 'Sending…' : 'Live Send'}
             </button>
           )}
         </form>

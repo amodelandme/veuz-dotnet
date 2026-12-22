@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
-using Veuz.Server.Docs;
 using Veuz.Server.Hosting;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
@@ -30,8 +29,7 @@ internal static class AgentRunnerEndpoints
             StartAgentRunRequest request,
             TargetRepoContext targetRepoContext,
             SessionStore sessionStore,
-            DocCommentStore commentStore,
-            DocEditQueueStore editQueueStore,
+            Stage1FeedbackQueue feedbackQueue,
             BundledSkillCatalog skillCatalog,
             IEnumerable<IAgentRunner> runners,
             IOptions<VeuzOptions> options,
@@ -56,9 +54,7 @@ internal static class AgentRunnerEndpoints
             QueuedFeedbackBatch? queuedBatch = null;
             if (request.IncludeQueuedChanges)
             {
-                var unsentComments = await commentStore.ListUnsentOpenCommentsAsync(repo, ct);
-                var queuedEdits = await editQueueStore.ListAsync(repo, ct);
-                queuedBatch = QueuedFeedbackBuilder.Build(unsentComments, queuedEdits);
+                queuedBatch = await feedbackQueue.SnapshotBatchAsync(repo, ct);
             }
 
             var prompt = string.IsNullOrWhiteSpace(request.Prompt)
@@ -145,8 +141,7 @@ internal static class AgentRunnerEndpoints
                 runner,
                 turnRequest,
                 sessionStore,
-                commentStore,
-                editQueueStore,
+                feedbackQueue,
                 targetRepoContext,
                 handoff,
                 queuedBatch);
@@ -159,8 +154,7 @@ internal static class AgentRunnerEndpoints
         IAgentRunner runner,
         AgentTurnRequest turnRequest,
         SessionStore sessionStore,
-        DocCommentStore commentStore,
-        DocEditQueueStore editQueueStore,
+        Stage1FeedbackQueue feedbackQueue,
         TargetRepoContext targetRepoContext,
         SessionHandoff? handoff,
         QueuedFeedbackBatch? queuedBatch) : IResult
@@ -300,7 +294,7 @@ internal static class AgentRunnerEndpoints
                         CancellationToken.None);
                 }
 
-                // Only consume the pending handoff and queued feedback once the turn delivered output or completed.
+                // Only consume the pending handoff once the turn delivered output or completed.
                 if (completedSuccessfully || (hasContent && !isError))
                 {
                     var updatedSession = await sessionStore.RecordTurnInvocationAsync(
@@ -309,18 +303,15 @@ internal static class AgentRunnerEndpoints
                         turnRequest.Model,
                         CancellationToken.None);
                     targetRepoContext.TryUpdateSession(turnRequest.TargetRepo, updatedSession);
+                }
 
-                    if (queuedBatch is not null)
-                    {
-                        await commentStore.MarkMessagesSentAsync(
-                            turnRequest.TargetRepo,
-                            queuedBatch.CommentMessageIds,
-                            CancellationToken.None);
-                        await editQueueStore.ClearAsync(
-                            turnRequest.TargetRepo,
-                            queuedBatch.EditDocPaths,
-                            CancellationToken.None);
-                    }
+                // Preserve queued comments & edits if the user stops/aborts a turn mid-stream.
+                if (queuedBatch is not null && completedSuccessfully && !ct.IsCancellationRequested)
+                {
+                    await feedbackQueue.MarkBatchSentAsync(
+                        turnRequest.TargetRepo,
+                        queuedBatch,
+                        CancellationToken.None);
                 }
             }
         }

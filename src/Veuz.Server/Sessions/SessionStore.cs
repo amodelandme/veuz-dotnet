@@ -116,7 +116,7 @@ public sealed class SessionStore : IDisposable
         }
     }
 
-    public async Task<TranscriptEntry?> UpdateTranscriptEntryStatusAsync(
+    internal async Task<TranscriptStatusUpdateResult> UpdateTranscriptEntryStatusAsync(
         TargetRepo repo,
         string entryId,
         string status,
@@ -138,14 +138,20 @@ public sealed class SessionStore : IDisposable
 
             if (index < 0)
             {
-                return null;
+                return TranscriptStatusUpdateResult.NotFound();
             }
 
-            var updatedEntry = existing[index] with { Status = status };
+            var target = existing[index];
+            if (!string.Equals(target.Role, "assistant", StringComparison.Ordinal) || target.IsError)
+            {
+                return TranscriptStatusUpdateResult.NotEligible();
+            }
+
+            var updatedEntry = target with { Status = status };
             var next = existing.ToArray();
             next[index] = updatedEntry;
             await WriteAtomicAsync(GetTranscriptFilePath(repo), new SessionTranscriptDocument(next), TranscriptFileName, ct);
-            return updatedEntry;
+            return TranscriptStatusUpdateResult.Updated(next);
         }
         finally
         {

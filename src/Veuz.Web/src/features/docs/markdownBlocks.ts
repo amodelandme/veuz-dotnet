@@ -183,8 +183,10 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
 }
 
 function normalizeMatch(value: string | null | undefined): string {
-  return (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return (value ?? '').replace(/…+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
+
+const MIN_REVERSE_SUBSTRING_LENGTH = 16;
 
 export interface AnchoredComments {
   byBlockId: Map<string, DocCommentThread[]>;
@@ -220,10 +222,13 @@ export function anchorThreadsToBlocks(
       const byExcerpt = blocks.find((b) => {
         const blockText = normalizeMatch(b.excerpt);
         const blockRaw = normalizeMatch(b.markdown);
+        if (!blockText) {
+          return false;
+        }
         return (
           blockText === threadExcerpt ||
           blockRaw.includes(threadExcerpt) ||
-          threadExcerpt.includes(blockText)
+          (blockText.length >= MIN_REVERSE_SUBSTRING_LENGTH && threadExcerpt.includes(blockText))
         );
       });
       if (byExcerpt) {
@@ -234,11 +239,10 @@ export function anchorThreadsToBlocks(
 
     const threadHeading = normalizeMatch(thread.headingPath);
     if (threadHeading) {
-      const byHeading = blocks.find(
-        (b) =>
-          normalizeMatch(b.headingPath) === threadHeading ||
-          normalizeMatch(b.headingPath).endsWith(threadHeading),
-      );
+      const byHeading = blocks.find((b) => {
+        const blockHeading = normalizeMatch(b.headingPath);
+        return blockHeading === threadHeading || blockHeading.endsWith(` / ${threadHeading}`);
+      });
       if (byHeading) {
         append(byHeading.id, thread);
         continue;

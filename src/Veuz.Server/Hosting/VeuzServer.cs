@@ -50,6 +50,7 @@ internal static class VeuzServer
         builder.Services.AddSingleton<DocWatchService>();
         builder.Services.AddSingleton<DocCommentStore>();
         builder.Services.AddSingleton<DocEditQueueStore>();
+        builder.Services.AddSingleton<Stage1FeedbackQueue>();
         builder.Services.AddSingleton<ICliProcessRunner, ProcessCliRunner>();
         builder.Services.AddSingleton<IAgentRunner, CodexAgentRunner>();
         builder.Services.AddSingleton<IAgentRunner, GeminiAgentRunner>();
