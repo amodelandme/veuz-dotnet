@@ -1,5 +1,13 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocViewer } from '../docs';
-import { SessionTranscriptPanel, type SessionState, type StreamingTurn } from '../session';
+import {
+  SessionTranscriptPanel,
+  type PendingUserTurn,
+  type SendPromptOptions,
+  type SessionState,
+  type StreamingTurn,
+} from '../session';
+import { formatQueuedSummary } from '../session/SessionTranscriptPanel';
 import type { Stage } from './stages';
 
 interface StageViewProps {
@@ -8,24 +16,94 @@ interface StageViewProps {
   session: SessionState | null;
   sessionLoading: boolean;
   sessionError: string | null;
+  pendingUserTurn: PendingUserTurn | null;
   streamingTurn: StreamingTurn | null;
-  onSendPrompt: (prompt: string) => void;
+  docRefreshToken: number;
+  commentsRefreshToken: number;
+  onSendPrompt: (prompt: string, options?: SendPromptOptions) => Promise<void>;
+  onRefreshSession: () => Promise<SessionState | null>;
+  onToggleTurnStatus: (entryId: string, nextStatus: 'active' | 'settled') => Promise<void>;
   onStartOnboarding: () => void;
   onStopTurn: () => void;
 }
 
-/** Renders the active Stage view; Stage 1 hosts the live transcript and ADR/GLOSSARY viewer. */
+/** Renders the active Stage view; Stage 1 hosts the grilling transcript and ADR/GLOSSARY viewer. */
 export function StageView({
   stage,
   repoKey,
   session,
   sessionLoading,
   sessionError,
+  pendingUserTurn,
   streamingTurn,
+  docRefreshToken,
+  commentsRefreshToken,
   onSendPrompt,
+  onRefreshSession,
+  onToggleTurnStatus,
   onStartOnboarding,
   onStopTurn,
 }: StageViewProps) {
+  const [dirtyEditPath, setDirtyEditPath] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const flushDirtyRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  useEffect(() => {
+    setDirtyEditPath(null);
+  }, [repoKey]);
+
+  const queuedCommentsCount = session?.queuedChanges?.commentsCount ?? 0;
+  const queuedEditsCount = useMemo(() => {
+    const paths = new Set(session?.queuedChanges?.queuedEditPaths ?? []);
+    if (dirtyEditPath) {
+      paths.add(dirtyEditPath);
+    }
+    return paths.size;
+  }, [session?.queuedChanges?.queuedEditPaths, dirtyEditPath]);
+
+  const handleQueueChanged = useCallback(() => {
+    void onRefreshSession().catch(() => {
+      // Keep current session badge if transient refresh fails.
+    });
+  }, [onRefreshSession]);
+
+  const handleLiveSend = useCallback(
+    async (prompt: string): Promise<boolean> => {
+      if (submittingRef.current) {
+        return false;
+      }
+
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        if (flushDirtyRef.current) {
+          const saved = await flushDirtyRef.current();
+          if (!saved) {
+            return false;
+          }
+        }
+
+        const includeQueuedChanges = queuedCommentsCount > 0 || queuedEditsCount > 0;
+        const queuedFeedbackSummary = includeQueuedChanges
+          ? formatQueuedSummary(queuedCommentsCount, queuedEditsCount)
+          : null;
+
+        // Release submitting lock before awaiting the long-lived SSE stream (isStreaming takes over).
+        submittingRef.current = false;
+        setSubmitting(false);
+        void onSendPrompt(prompt, { includeQueuedChanges, queuedFeedbackSummary });
+        return true;
+      } finally {
+        if (submittingRef.current) {
+          submittingRef.current = false;
+          setSubmitting(false);
+        }
+      }
+    },
+    [onSendPrompt, queuedCommentsCount, queuedEditsCount],
+  );
+
   if (stage.id === 'grill-and-adr' && repoKey) {
     return (
       <section className="stage-view stage-view--fill" aria-labelledby={`stage-${stage.id}-title`}>
@@ -40,12 +118,26 @@ export function StageView({
             session={session}
             loading={sessionLoading}
             error={sessionError}
+            pendingUserTurn={pendingUserTurn}
             streamingTurn={streamingTurn}
-            onSendPrompt={onSendPrompt}
+            submitting={submitting}
+            queuedCommentsCount={queuedCommentsCount}
+            queuedEditsCount={queuedEditsCount}
+            onLiveSend={handleLiveSend}
+            onToggleTurnStatus={(entryId, nextStatus) => {
+              void onToggleTurnStatus(entryId, nextStatus);
+            }}
             onStartOnboarding={onStartOnboarding}
             onStopTurn={onStopTurn}
           />
-          <DocViewer repoKey={repoKey} />
+          <DocViewer
+            repoKey={repoKey}
+            refreshToken={docRefreshToken}
+            commentsRefreshToken={commentsRefreshToken}
+            onQueueChanged={handleQueueChanged}
+            onDirtyPathChange={setDirtyEditPath}
+            flushDirtyRef={flushDirtyRef}
+          />
         </div>
       </section>
     );

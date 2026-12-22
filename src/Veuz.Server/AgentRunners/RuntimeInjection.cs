@@ -31,26 +31,29 @@ internal static partial class RuntimeInjection
         return builder.ToString();
     }
 
-    public static string? ComposeContextAndSkills(string? contextHandoff, IReadOnlyList<BundledSkill>? skills)
+    public static string? ComposeContextAndSkills(
+        string? contextHandoff,
+        IReadOnlyList<BundledSkill>? skills,
+        string? queuedFeedback = null)
     {
+        var sections = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(contextHandoff))
+        {
+            sections.Add(contextHandoff.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(queuedFeedback))
+        {
+            sections.Add(queuedFeedback.Trim());
+        }
+
         var skillsBlock = FormatSkillsBlock(skills);
-        var hasHandoff = !string.IsNullOrWhiteSpace(contextHandoff);
-        if (!hasHandoff && skillsBlock is null)
+        if (skillsBlock is not null)
         {
-            return null;
+            sections.Add(skillsBlock.TrimEnd());
         }
 
-        if (!hasHandoff)
-        {
-            return skillsBlock;
-        }
-
-        if (skillsBlock is null)
-        {
-            return contextHandoff!.Trim();
-        }
-
-        return $"{contextHandoff!.Trim()}\n\n{skillsBlock.TrimEnd()}";
+        return sections.Count == 0 ? null : string.Join("\n\n", sections);
     }
 
     public static string ComposePromptWithSkills(string prompt, IReadOnlyList<BundledSkill>? skills) =>
@@ -59,9 +62,10 @@ internal static partial class RuntimeInjection
     public static string ComposePromptWithContext(
         string prompt,
         string? contextHandoff,
-        IReadOnlyList<BundledSkill>? skills)
+        IReadOnlyList<BundledSkill>? skills,
+        string? queuedFeedback = null)
     {
-        var contextBlock = ComposeContextAndSkills(contextHandoff, skills);
+        var contextBlock = ComposeContextAndSkills(contextHandoff, skills, queuedFeedback);
         return contextBlock is null ? prompt : $"{contextBlock}\n\n## User Request\n{prompt}";
     }
 

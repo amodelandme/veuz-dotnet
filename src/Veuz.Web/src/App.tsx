@@ -48,10 +48,13 @@ export function App() {
           session={sessionState.session}
           sessionLoading={sessionState.loading}
           sessionError={sessionState.error}
+          pendingUserTurn={sessionState.pendingUserTurn}
           streamingTurn={sessionState.streamingTurn}
-          onSendPrompt={(prompt) => {
-            void sessionState.sendPrompt(prompt);
-          }}
+          docRefreshToken={sessionState.docRefreshToken}
+          commentsRefreshToken={sessionState.commentsRefreshToken}
+          onSendPrompt={sessionState.sendPrompt}
+          onRefreshSession={sessionState.reloadSession}
+          onToggleTurnStatus={sessionState.updateTurnStatus}
           onStartOnboarding={() => {
             void sessionState.startOnboarding();
           }}

@@ -12,6 +12,9 @@ namespace Veuz.Server.AgentRunners;
 
 internal static class AgentRunnerEndpoints
 {
+    private const string DefaultQueuedFeedbackPrompt =
+        "Please address the queued inline ADR comments and document edits.";
+
     private static readonly JsonSerializerOptions SseJsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -26,6 +29,7 @@ internal static class AgentRunnerEndpoints
             StartAgentRunRequest request,
             TargetRepoContext targetRepoContext,
             SessionStore sessionStore,
+            Stage1FeedbackQueue feedbackQueue,
             BundledSkillCatalog skillCatalog,
             IEnumerable<IAgentRunner> runners,
             IOptions<VeuzOptions> options,
@@ -47,7 +51,17 @@ internal static class AgentRunnerEndpoints
                     detail: "Specify 'codex' or 'gemini' as the runner.");
             }
 
-            if (string.IsNullOrWhiteSpace(request.Prompt))
+            QueuedFeedbackBatch? queuedBatch = null;
+            if (request.IncludeQueuedChanges)
+            {
+                queuedBatch = await feedbackQueue.SnapshotBatchAsync(repo, ct);
+            }
+
+            var prompt = string.IsNullOrWhiteSpace(request.Prompt)
+                ? (queuedBatch is not null ? DefaultQueuedFeedbackPrompt : null)
+                : request.Prompt.Trim();
+
+            if (string.IsNullOrWhiteSpace(prompt))
             {
                 return Results.Problem(
                     statusCode: StatusCodes.Status400BadRequest,
@@ -94,7 +108,6 @@ internal static class AgentRunnerEndpoints
                     detail: $"No adapter is registered for '{runnerId.ToWireName()}'.");
             }
 
-            var prompt = request.Prompt.Trim();
             var runnerName = runnerId.ToWireName();
             var session = await sessionStore.LoadSessionAsync(repo, ct);
             var priorTranscript = await sessionStore.LoadTranscriptAsync(repo, ct);
@@ -108,7 +121,8 @@ internal static class AgentRunnerEndpoints
                 Text: prompt,
                 CreatedAt: DateTimeOffset.UtcNow,
                 SkillIds: request.SkillIds is { Count: > 0 } ? [.. request.SkillIds] : null,
-                HandoffFrom: handoff?.From);
+                HandoffFrom: handoff?.From,
+                QueuedFeedbackSummary: queuedBatch?.SummaryLabel);
 
             await sessionStore.AppendTranscriptEntryAsync(repo, userEntry, ct);
 
@@ -120,9 +134,17 @@ internal static class AgentRunnerEndpoints
                 Model: model,
                 Skills: skillResult.Skills,
                 McpServers: mcpServers,
-                ContextHandoff: handoff?.Payload);
+                ContextHandoff: handoff?.Payload,
+                QueuedFeedback: queuedBatch?.Payload);
 
-            return new SseAgentRunResult(runner, turnRequest, sessionStore, targetRepoContext, handoff);
+            return new SseAgentRunResult(
+                runner,
+                turnRequest,
+                sessionStore,
+                feedbackQueue,
+                targetRepoContext,
+                handoff,
+                queuedBatch);
         });
 
         return app;
@@ -132,8 +154,10 @@ internal static class AgentRunnerEndpoints
         IAgentRunner runner,
         AgentTurnRequest turnRequest,
         SessionStore sessionStore,
+        Stage1FeedbackQueue feedbackQueue,
         TargetRepoContext targetRepoContext,
-        SessionHandoff? handoff) : IResult
+        SessionHandoff? handoff,
+        QueuedFeedbackBatch? queuedBatch) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -160,6 +184,16 @@ internal static class AgentRunnerEndpoints
                         new AgentRunnerEvent(
                             AgentRunnerEventKind.Status,
                             Text: $"Context handoff injected ({handoff.From.Runner} -> {turnRequest.Runner.ToWireName()})"),
+                        ct);
+                }
+
+                if (queuedBatch is not null)
+                {
+                    await WriteEventAsync(
+                        httpContext.Response,
+                        new AgentRunnerEvent(
+                            AgentRunnerEventKind.Status,
+                            Text: $"Batched {queuedBatch.SummaryLabel}"),
                         ct);
                 }
 
@@ -238,7 +272,7 @@ internal static class AgentRunnerEndpoints
             finally
             {
                 // Deliberately use CancellationToken.None so partial assistant turns and completed
-                // handoff invocations still persist cleanly if the browser aborts the SSE stream.
+                // handoff/queue state still persist cleanly if the browser aborts the SSE stream.
                 if (hasContent)
                 {
                     var assistantEntry = new TranscriptEntry(
@@ -251,7 +285,8 @@ internal static class AgentRunnerEndpoints
                         Thinking: thinkingBuilder.Length > 0 ? thinkingBuilder.ToString() : null,
                         ToolCalls: toolCalls.Count > 0 ? toolCalls : null,
                         ChangedFiles: changedFiles.Count > 0 ? [.. changedFiles] : null,
-                        IsError: isError);
+                        IsError: isError,
+                        Status: isError ? null : "active");
 
                     await sessionStore.AppendTranscriptEntryAsync(
                         turnRequest.TargetRepo,
@@ -259,7 +294,7 @@ internal static class AgentRunnerEndpoints
                         CancellationToken.None);
                 }
 
-                // Only consume the pending handoff once the new runner actually delivered output or completed.
+                // Only consume the pending handoff once the turn delivered output or completed.
                 if (completedSuccessfully || (hasContent && !isError))
                 {
                     var updatedSession = await sessionStore.RecordTurnInvocationAsync(
@@ -268,6 +303,15 @@ internal static class AgentRunnerEndpoints
                         turnRequest.Model,
                         CancellationToken.None);
                     targetRepoContext.TryUpdateSession(turnRequest.TargetRepo, updatedSession);
+                }
+
+                // Preserve queued comments & edits if the user stops/aborts a turn mid-stream.
+                if (queuedBatch is not null && completedSuccessfully && !ct.IsCancellationRequested)
+                {
+                    await feedbackQueue.MarkBatchSentAsync(
+                        turnRequest.TargetRepo,
+                        queuedBatch,
+                        CancellationToken.None);
                 }
             }
         }
@@ -298,4 +342,5 @@ internal sealed record StartAgentRunRequest(
     string? Runner,
     string? Prompt,
     string? Model = null,
-    IReadOnlyList<string>? SkillIds = null);
+    IReadOnlyList<string>? SkillIds = null,
+    bool IncludeQueuedChanges = false);

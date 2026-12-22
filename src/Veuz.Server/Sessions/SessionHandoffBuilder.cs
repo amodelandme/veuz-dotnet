@@ -55,12 +55,32 @@ internal static class SessionHandoffBuilder
             .AppendLine(".");
         builder.AppendLine("Preserve settled decisions and continue the Session seamlessly from the recent turns below.");
 
-        var decisions = session.SettledDecisions;
-        if (decisions is { Count: > 0 })
+        var settledItems = new List<string>();
+        if (session.SettledDecisions is { Count: > 0 })
+        {
+            settledItems.AddRange(session.SettledDecisions);
+        }
+
+        foreach (var entry in priorEntries)
+        {
+            if (string.Equals(entry.Role, "assistant", StringComparison.Ordinal)
+                && string.Equals(entry.Status, "settled", StringComparison.Ordinal)
+                && !entry.IsError
+                && !string.IsNullOrWhiteSpace(entry.Text))
+            {
+                var summary = Truncate(entry.Text, MaxTurnChars);
+                if (!settledItems.Contains(summary, StringComparer.Ordinal))
+                {
+                    settledItems.Add(summary);
+                }
+            }
+        }
+
+        if (settledItems.Count > 0)
         {
             builder.AppendLine();
             builder.AppendLine("### Settled Decisions");
-            foreach (var decision in decisions)
+            foreach (var decision in settledItems)
             {
                 builder.Append("- ").AppendLine(decision);
             }

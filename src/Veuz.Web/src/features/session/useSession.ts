@@ -3,8 +3,10 @@ import {
   fetchSession,
   streamAgentTurn,
   switchSessionRunner,
+  updateTranscriptEntryStatus,
   type AgentRunnerId,
   type SessionState,
+  type TranscriptToolCall,
 } from './sessionApi';
 
 export interface StreamingTurn {
@@ -13,8 +15,25 @@ export interface StreamingTurn {
   status: string | null;
   text: string;
   thinking: string;
+  toolCalls: TranscriptToolCall[];
+  changedFiles: string[];
   isError: boolean;
 }
+
+export interface PendingUserTurn {
+  runner: AgentRunnerId;
+  model: string | null;
+  text: string;
+  queuedFeedbackSummary?: string | null;
+}
+
+export interface SendPromptOptions {
+  skillIds?: string[];
+  includeQueuedChanges?: boolean;
+  queuedFeedbackSummary?: string | null;
+}
+
+const DEFAULT_QUEUED_PROMPT = 'Please address the queued inline ADR comments and document edits.';
 
 const ONBOARDING_PROMPT =
   'Onboard this Target Repo: inspect any existing docs and project files in place, ask me concise questions about the project and tech stack, and help generate a tailored AGENTS.md.';
@@ -23,18 +42,27 @@ export function useSession(repoKey: string | null) {
   const [session, setSession] = useState<SessionState | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingUserTurn, setPendingUserTurn] = useState<PendingUserTurn | null>(null);
   const [streamingTurn, setStreamingTurn] = useState<StreamingTurn | null>(null);
+  const [docRefreshToken, setDocRefreshToken] = useState(0);
+  const [commentsRefreshToken, setCommentsRefreshToken] = useState(0);
   const activeRunRef = useRef<AbortController | null>(null);
+  const repoGenerationRef = useRef(0);
 
   const reloadSession = useCallback(async (signal?: AbortSignal) => {
+    const generation = repoGenerationRef.current;
     const data = await fetchSession(signal);
-    setSession(data);
+    if (generation === repoGenerationRef.current) {
+      setSession(data);
+    }
     return data;
   }, []);
 
   useEffect(() => {
+    repoGenerationRef.current += 1;
     activeRunRef.current?.abort();
     activeRunRef.current = null;
+    setPendingUserTurn(null);
     setStreamingTurn(null);
 
     if (!repoKey) {
@@ -66,36 +94,68 @@ export function useSession(repoKey: string | null) {
   }, [repoKey, reloadSession]);
 
   const switchRunner = useCallback(async (runner: AgentRunnerId, model: string | null) => {
+    const generation = repoGenerationRef.current;
     setError(null);
     try {
       const updated = await switchSessionRunner(runner, model);
-      setSession(updated);
+      if (generation === repoGenerationRef.current) {
+        setSession(updated);
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (generation === repoGenerationRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }, []);
+
+  const updateTurnStatus = useCallback(async (entryId: string, status: 'active' | 'settled') => {
+    const generation = repoGenerationRef.current;
+    setError(null);
+    try {
+      const updated = await updateTranscriptEntryStatus(entryId, status);
+      if (generation === repoGenerationRef.current) {
+        setSession(updated);
+      }
+    } catch (err: unknown) {
+      if (generation === repoGenerationRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     }
   }, []);
 
   const sendPrompt = useCallback(
-    async (prompt: string, skillIds?: string[]) => {
+    async (prompt: string, options?: SendPromptOptions) => {
       const trimmed = prompt.trim();
-      if (!trimmed || !session || activeRunRef.current) {
+      const includeQueuedChanges = options?.includeQueuedChanges ?? false;
+      if ((!trimmed && !includeQueuedChanges) || !session || activeRunRef.current) {
         return;
       }
 
+      const generation = repoGenerationRef.current;
       const controller = new AbortController();
       activeRunRef.current = controller;
       setError(null);
 
       const runner = session.activeRunner;
       const model = session.activeModel ?? null;
+      setPendingUserTurn({
+        runner,
+        model,
+        text: trimmed || DEFAULT_QUEUED_PROMPT,
+        queuedFeedbackSummary: includeQueuedChanges ? (options?.queuedFeedbackSummary ?? null) : null,
+      });
       setStreamingTurn({
         runner,
         model,
         status: 'Starting turn…',
         text: '',
         thinking: '',
+        toolCalls: [],
+        changedFiles: [],
         isError: false,
       });
+
+      let sawFileChange = false;
 
       try {
         await streamAgentTurn(
@@ -103,9 +163,18 @@ export function useSession(repoKey: string | null) {
             runner,
             prompt: trimmed,
             model,
-            ...(skillIds ? { skillIds } : {}),
+            ...(options?.skillIds ? { skillIds: options.skillIds } : {}),
+            includeQueuedChanges,
           },
           (event) => {
+            if (generation !== repoGenerationRef.current) {
+              return;
+            }
+            if (event.kind === 'file_change' && event.changedFiles && event.changedFiles.length > 0) {
+              sawFileChange = true;
+              setDocRefreshToken((n) => n + 1);
+            }
+
             setStreamingTurn((prev) => {
               if (!prev) {
                 return prev;
@@ -122,6 +191,23 @@ export function useSession(repoKey: string | null) {
                       ? `${prev.thinking}\n${event.text ?? ''}`
                       : (event.text ?? ''),
                   };
+                case 'tool_call':
+                  return event.toolName
+                    ? {
+                        ...prev,
+                        toolCalls: [
+                          ...prev.toolCalls,
+                          { toolName: event.toolName, summary: event.text ?? null },
+                        ],
+                      }
+                    : prev;
+                case 'file_change':
+                  return event.changedFiles && event.changedFiles.length > 0
+                    ? {
+                        ...prev,
+                        changedFiles: Array.from(new Set([...prev.changedFiles, ...event.changedFiles])),
+                      }
+                    : prev;
                 case 'error':
                   return {
                     ...prev,
@@ -136,16 +222,24 @@ export function useSession(repoKey: string | null) {
           controller.signal,
         );
       } catch (err: unknown) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && generation === repoGenerationRef.current) {
           setError(err instanceof Error ? err.message : String(err));
         }
       } finally {
         if (activeRunRef.current === controller) {
           activeRunRef.current = null;
+          setPendingUserTurn(null);
           setStreamingTurn(null);
-          await reloadSession().catch(() => {
-            // Preserve current transcript state if reload fails.
-          });
+          if (generation === repoGenerationRef.current) {
+            await reloadSession().catch(() => {
+              // Preserve current transcript state if reload fails.
+            });
+            if (sawFileChange) {
+              setDocRefreshToken((n) => n + 1);
+            } else if (includeQueuedChanges) {
+              setCommentsRefreshToken((n) => n + 1);
+            }
+          }
         }
       }
     },
@@ -153,7 +247,7 @@ export function useSession(repoKey: string | null) {
   );
 
   const startOnboarding = useCallback(() => {
-    return sendPrompt(ONBOARDING_PROMPT, ['onboarding']);
+    return sendPrompt(ONBOARDING_PROMPT, { skillIds: ['onboarding'] });
   }, [sendPrompt]);
 
   const stopTurn = useCallback(() => {
@@ -164,9 +258,14 @@ export function useSession(repoKey: string | null) {
     session,
     loading,
     error,
+    pendingUserTurn,
     streamingTurn,
     isStreaming: streamingTurn !== null,
+    docRefreshToken,
+    commentsRefreshToken,
+    reloadSession,
     switchRunner,
+    updateTurnStatus,
     sendPrompt,
     startOnboarding,
     stopTurn,

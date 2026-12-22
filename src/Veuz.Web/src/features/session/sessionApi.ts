@@ -22,6 +22,8 @@ export interface TranscriptEntry {
   skillIds?: string[] | null;
   handoffFrom?: RunnerModelRef | null;
   isError?: boolean;
+  status?: 'active' | 'settled' | null;
+  queuedFeedbackSummary?: string | null;
   createdAt: string;
 }
 
@@ -31,6 +33,12 @@ export interface OnboardingStatus {
   hasClaudeMd: boolean;
   hasGlossaryMd: boolean;
   docsDirectory?: string | null;
+}
+
+export interface QueuedChangesSummary {
+  commentsCount: number;
+  editsCount: number;
+  queuedEditPaths: string[];
 }
 
 export interface SessionState {
@@ -46,6 +54,7 @@ export interface SessionState {
   settledDecisions: string[];
   transcript: TranscriptEntry[];
   onboarding: OnboardingStatus;
+  queuedChanges?: QueuedChangesSummary;
 }
 
 export interface AgentStreamEvent {
@@ -105,12 +114,30 @@ export async function switchSessionRunner(
   return (await response.json()) as SessionState;
 }
 
+export async function updateTranscriptEntryStatus(
+  entryId: string,
+  status: 'active' | 'settled',
+  signal?: AbortSignal,
+): Promise<SessionState> {
+  const response = await fetch(`/api/session/transcript/${encodeURIComponent(entryId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Failed to update turn status'));
+  }
+  return (await response.json()) as SessionState;
+}
+
 export async function streamAgentTurn(
   request: {
     runner: AgentRunnerId;
     prompt: string;
     model?: string | null;
     skillIds?: string[];
+    includeQueuedChanges?: boolean;
   },
   onEvent: (event: AgentStreamEvent) => void,
   signal: AbortSignal,
@@ -123,6 +150,7 @@ export async function streamAgentTurn(
       prompt: request.prompt,
       model: request.model?.trim() || null,
       skillIds: request.skillIds ?? [],
+      includeQueuedChanges: request.includeQueuedChanges ?? false,
     }),
     signal,
   });
