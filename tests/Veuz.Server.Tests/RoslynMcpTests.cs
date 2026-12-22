@@ -94,6 +94,13 @@ public sealed class RoslynMcpTests
         Assert.Equal(["no-data", "no-project"], violations.Select(v => v.GetProperty("ruleId").GetString()).Distinct().Order());
         Assert.Contains(violations, v => v.GetProperty("sourceLocation").GetString()!.StartsWith("New.cs:5:", StringComparison.Ordinal));
         Assert.Contains(violations, v => v.GetProperty("sourceLocation").GetString() == "Tiny.csproj");
+        using var saved = await client.PutAsJsonAsync("/api/analysis/rules", new[]
+        {
+            new { id = "saved", scope = "namespace", from = "App", to = "Data", action = "forbid" },
+        }, Ct);
+        saved.EnsureSuccessStatusCode();
+        var configured = await Call("boundary_violations");
+        Assert.Equal("saved", configured.GetProperty("violations")[0].GetProperty("ruleId").GetString());
         var invalid = await mcp.CallToolAsync("boundary_violations",
             new Dictionary<string, object?> { ["rules"] = Array.Empty<object>() }, cancellationToken: Ct);
         Assert.True(invalid.IsError);

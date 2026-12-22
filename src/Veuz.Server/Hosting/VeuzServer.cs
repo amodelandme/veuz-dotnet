@@ -57,6 +57,8 @@ internal static class VeuzServer
         builder.Services.AddMcpServer()
             .WithHttpTransport(o => o.SessionMode = ModelContextProtocol.AspNetCore.HttpServerSessionMode.Stateless)
             .WithTools<RoslynTools>();
+        builder.Services.AddSingleton(sp => new SessionJsonSidecarStore<BoundaryRule[]>(
+            sp.GetRequiredService<SessionStore>(), "boundaries.json"));
         builder.Services.AddSingleton<DocWatchService>();
         builder.Services.AddSingleton<DocCommentStore>();
         builder.Services.AddSingleton<DocEditQueueStore>();
@@ -108,8 +110,13 @@ internal static class VeuzServer
 
         app.MapTargetRepoEndpoints();
         app.MapRoslynMcp();
+        app.MapPut("/api/analysis/rules", BoundaryRule.SaveAsync);
         app.MapGet("/api/analysis/events", (TargetRepoContext context, CodeAnalysis analysis, CancellationToken ct) =>
             context.Current is null ? Results.NotFound() : Results.ServerSentEvents(analysis.Events(ct)));
+        app.MapPost("/api/tests/run", (HttpRequest request, TargetRepoContext context, SessionStore store,
+            ICliProcessRunner runner, CancellationToken ct) =>
+            !request.HasJsonContentType() ? Results.StatusCode(415) : context.Current is not { } repo
+                ? Results.NotFound() : Results.ServerSentEvents(TestRun.Events(repo, store, runner, ct)));
         app.MapSessionEndpoints();
         app.MapDocEndpoints();
         app.MapDocCommentEndpoints();

@@ -1,3 +1,4 @@
+import { FinalReview } from '../review/FinalReview';
 import { CodeAnalysis } from '../analysis/CodeAnalysis';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocViewer } from '../docs';
@@ -51,6 +52,7 @@ export function StageView({
   onStartOnboarding,
   onStopTurn,
 }: StageViewProps) {
+  const [leadIssue, setLeadIssue] = useState<number | null>(null);
   const [dirtyEditPath, setDirtyEditPath] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -145,6 +147,15 @@ export function StageView({
     );
   }
 
+  if (stage.id === 'final-review' && repoKey) {
+    return (
+      <section className="stage-view stage-view--fill" aria-labelledby="stage-final-review-title">
+        <StageHeader stage={stage} />
+        <FinalReview key={repoKey} leadIssue={leadIssue} onSelectContext={onSelectContext} />
+      </section>
+    );
+  }
+
   if (stage.id === 'code-analysis' && repoKey) {
     return (
       <section className="stage-view stage-view--fill" aria-labelledby="stage-code-analysis-title">
@@ -159,6 +170,8 @@ export function StageView({
       <section className="stage-view stage-view--stage2" aria-labelledby={`stage-${stage.id}-title`}>
         <StageHeader stage={stage} />
         <TicketsStage
+          initialLead={leadIssue}
+          onLeadChange={setLeadIssue}
           liveWork={stage.id === 'live-work'}
           key={repoKey}
           repoKey={repoKey}

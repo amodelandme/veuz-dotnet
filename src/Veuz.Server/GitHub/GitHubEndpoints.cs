@@ -6,6 +6,8 @@ internal static class GitHubEndpoints
 {
     public static IEndpointRouteBuilder MapGitHubEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapGet("/api/review", FinalReview.LoadAsync);
+        app.MapPost("/api/review/pr", PullRequests.PublishAsync);
         var group = app.MapGroup("/api/github");
 
         group.MapGet("/board", async (
@@ -82,7 +84,7 @@ internal static class GitHubEndpoints
         return app;
     }
 
-    private static IResult MapGitHubError(GitHubCliError error)
+    internal static IResult MapGitHubError(GitHubCliError error)
     {
         var statusCode = error.Kind switch
         {
