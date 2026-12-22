@@ -76,7 +76,8 @@ internal static class SessionHandoffBuilder
                 .Append(entry.Role)
                 .Append("** (")
                 .Append(FormatRunnerModel(entry.Runner, entry.Model))
-                .Append("): ")
+                .Append(')')
+                .Append(entry.IsError ? " [ERROR]: " : ": ")
                 .AppendLine(Truncate(entry.Text, MaxTurnChars));
 
             if (entry.ChangedFiles is { Count: > 0 })
@@ -115,7 +116,10 @@ internal static class SessionHandoffBuilder
 
     private static string Truncate(string text, int maxChars)
     {
-        var singleLine = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\n', ' ').Trim();
+        var singleLine = text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Replace('\n', ' ')
+            .Trim();
         return singleLine.Length <= maxChars
             ? singleLine
             : $"{singleLine[..maxChars]}...";

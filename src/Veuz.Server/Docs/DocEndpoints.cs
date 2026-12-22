@@ -1,6 +1,6 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
+using Veuz.Server.FileSystem;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Docs;
@@ -74,7 +74,7 @@ internal static class DocEndpoints
                     "Only GLOSSARY.md and Markdown files inside docs/ or Docs/ can be edited here.");
             }
 
-            await WriteAtomicUtf8Async(fullPath, request.Content, ct);
+            await AtomicFileWriter.WriteUtf8Async(fullPath, request.Content, ct);
             return Results.Ok(new SaveDocResponse(relativePath, request.Content, DateTimeOffset.UtcNow));
         });
 
@@ -128,9 +128,9 @@ internal static class DocEndpoints
                 var diskContent = File.Exists(fullPath)
                     ? await File.ReadAllTextAsync(fullPath, ct)
                     : string.Empty;
-                if (!string.Equals(diskContent, request.Content, StringComparison.Ordinal))
+                var unsavedDiff = UnifiedDiff.Create(relativePath, diskContent, request.Content);
+                if (!string.IsNullOrEmpty(unsavedDiff))
                 {
-                    var unsavedDiff = UnifiedDiff.Create(relativePath, diskContent, request.Content);
                     return Results.Ok(new DocDiffResponse(relativePath, unsavedDiff, "unsaved"));
                 }
             }
@@ -216,32 +216,6 @@ internal static class DocEndpoints
             var json = JsonSerializer.Serialize(payload, SseJsonOptions);
             await response.WriteAsync($"event: {eventName}\ndata: {json}\n\n", ct);
             await response.Body.FlushAsync(ct);
-        }
-    }
-
-    private static async Task WriteAtomicUtf8Async(string destinationPath, string content, CancellationToken ct)
-    {
-        var directory = Path.GetDirectoryName(destinationPath)!;
-        Directory.CreateDirectory(directory);
-
-        var tempPath = Path.Combine(directory, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await File.WriteAllTextAsync(tempPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
-            File.Move(tempPath, destinationPath, overwrite: true);
-        }
-        catch
-        {
-            try
-            {
-                File.Delete(tempPath);
-            }
-            catch (IOException)
-            {
-                // Best effort temp cleanup.
-            }
-
-            throw;
         }
     }
 

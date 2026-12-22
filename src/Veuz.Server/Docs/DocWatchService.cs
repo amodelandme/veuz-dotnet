@@ -30,7 +30,7 @@ internal sealed class DocWatchService : IDisposable
             SingleWriter = false,
             FullMode = BoundedChannelFullMode.DropOldest,
         });
-        var subscriber = new Subscriber(channel);
+        var subscriber = new Subscriber(repo.RootPath, channel);
 
         lock (_gate)
         {
@@ -106,23 +106,48 @@ internal sealed class DocWatchService : IDisposable
 
         _pendingTimers.Clear();
 
-        _watchedRoot = repo.RootPath;
-        _watchedRepo = repo;
-
         var watcher = new FileSystemWatcher(repo.RootPath)
         {
-            Filter = "*.md",
             IncludeSubdirectories = true,
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
         };
 
-        watcher.Changed += OnFileEvent;
-        watcher.Created += OnFileEvent;
-        watcher.Deleted += OnFileEvent;
-        watcher.Renamed += OnRenamedEvent;
-        watcher.EnableRaisingEvents = true;
+        try
+        {
+            watcher.Changed += OnFileEvent;
+            watcher.Created += OnFileEvent;
+            watcher.Deleted += OnFileEvent;
+            watcher.Renamed += OnRenamedEvent;
+            watcher.Error += OnWatcherError;
+            watcher.EnableRaisingEvents = true;
+        }
+        catch
+        {
+            watcher.Dispose();
+            _watchedRoot = null;
+            _watchedRepo = null;
+            _watcher = null;
+            throw;
+        }
 
+        _watchedRoot = repo.RootPath;
+        _watchedRepo = repo;
         _watcher = watcher;
+
+        // Complete any subscribers still attached to a previously open repo.
+        for (var i = _subscribers.Count - 1; i >= 0; i--)
+        {
+            if (!string.Equals(_subscribers[i].RepoRoot, repo.RootPath, StringComparison.Ordinal))
+            {
+                _subscribers[i].Channel.Writer.TryComplete();
+                _subscribers.RemoveAt(i);
+            }
+        }
+    }
+
+    private static void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        // Best-effort live refresh watcher; transient overflow/permission errors must not crash the server.
     }
 
     private void OnFileEvent(object sender, FileSystemEventArgs e)
@@ -187,16 +212,16 @@ internal sealed class DocWatchService : IDisposable
             _pendingTimers[rawRelative] = new Timer(
                 static state =>
                 {
-                    var (service, changed) = ((DocWatchService, DocChangedEvent))state!;
-                    service.FlushNotification(changed);
+                    var (service, changed, root) = ((DocWatchService, DocChangedEvent, string))state!;
+                    service.FlushNotification(changed, root);
                 },
-                (this, evt),
+                (this, evt, repo.RootPath),
                 DebounceWindow,
                 Timeout.InfiniteTimeSpan);
         }
     }
 
-    private void FlushNotification(DocChangedEvent changed)
+    private void FlushNotification(DocChangedEvent changed, string repoRoot)
     {
         Subscriber[] snapshot;
         lock (_gate)
@@ -206,12 +231,14 @@ internal sealed class DocWatchService : IDisposable
                 timer.Dispose();
             }
 
-            if (_disposed || _subscribers.Count == 0)
+            if (_disposed || _subscribers.Count == 0 || !string.Equals(_watchedRoot, repoRoot, StringComparison.Ordinal))
             {
                 return;
             }
 
-            snapshot = [.. _subscribers];
+            snapshot = _subscribers
+                .Where(s => string.Equals(s.RepoRoot, repoRoot, StringComparison.Ordinal))
+                .ToArray();
         }
 
         foreach (var subscriber in snapshot)
@@ -230,7 +257,7 @@ internal sealed class DocWatchService : IDisposable
         subscriber.Channel.Writer.TryComplete();
     }
 
-    private sealed record Subscriber(Channel<DocChangedEvent> Channel);
+    private sealed record Subscriber(string RepoRoot, Channel<DocChangedEvent> Channel);
 }
 
 internal sealed class DocSubscription(ChannelReader<DocChangedEvent> reader, Action onDispose) : IDisposable

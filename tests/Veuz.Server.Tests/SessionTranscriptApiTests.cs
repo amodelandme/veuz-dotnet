@@ -135,6 +135,69 @@ public sealed class SessionTranscriptApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Failed_switched_turn_preserves_pending_handoff_until_retry_succeeds()
+    {
+        var shouldFail = false;
+        var invocations = new List<CliProcessInvocation>();
+        var fakeCli = new FakeCliProcessRunner(
+            stdoutLines:
+            [
+                """{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Codex reply."}}""",
+                """{"type":"turn.completed"}""",
+            ],
+            onStart: inv =>
+            {
+                invocations.Add(inv);
+                if (shouldFail)
+                {
+                    throw new InvalidOperationException("CLI failed to launch.");
+                }
+            });
+
+        await using var factory = CreateFactory(fakeCli);
+        using var client = factory.CreateClient();
+
+        using (var first = await client.PostAsJsonAsync(
+            "/api/agent/runs/stream",
+            new { runner = "codex", prompt = "Initial decision", model = "o3" },
+            TestContext.Current.CancellationToken))
+        {
+            _ = await SseEventReader.ReadAllAsync(first, TestContext.Current.CancellationToken);
+        }
+
+        await client.PutAsJsonAsync(
+            "/api/session/runner",
+            new { runner = "gemini", model = "gemini-2.5-pro" },
+            TestContext.Current.CancellationToken);
+
+        // First attempt on Gemini fails before delivering output.
+        shouldFail = true;
+        using (var failed = await client.PostAsJsonAsync(
+            "/api/agent/runs/stream",
+            new { runner = "gemini", prompt = "Continue work", model = "gemini-2.5-pro" },
+            TestContext.Current.CancellationToken))
+        {
+            _ = await SseEventReader.ReadAllAsync(failed, TestContext.Current.CancellationToken);
+        }
+
+        var between = await client.GetFromJsonAsync<JsonElement>("/api/session", TestContext.Current.CancellationToken);
+        Assert.True(between.GetProperty("pendingHandoff").GetBoolean());
+
+        // Retry succeeds and still receives the handoff payload.
+        shouldFail = false;
+        using (var retry = await client.PostAsJsonAsync(
+            "/api/agent/runs/stream",
+            new { runner = "gemini", prompt = "Retry continue", model = "gemini-2.5-pro" },
+            TestContext.Current.CancellationToken))
+        {
+            _ = await SseEventReader.ReadAllAsync(retry, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains("Session Context Handoff", invocations[^1].StandardInput);
+        Assert.Contains("Initial decision", invocations[^1].StandardInput);
+    }
+
+    [Fact]
     public async Task Detects_greenfield_repo_and_injects_bundled_onboarding_skill_when_requested()
     {
         var fakeCli = new FakeCliProcessRunner(stdoutLines:

@@ -149,6 +149,8 @@ describe('DocViewer', () => {
       '',
       '[Click evil](javascript:alert(1))',
       '',
+      '[Click proto](//evil.example.com/track)',
+      '',
       '[Click safe](https://example.com)',
     ].join('\n');
 
@@ -170,10 +172,10 @@ describe('DocViewer', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Security Check' })).toBeInTheDocument();
     expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('img[onerror]')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
 
-    const evilLink = screen.queryByRole('link', { name: 'Click evil' });
-    expect(evilLink).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Click evil' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Click proto' })).toBeNull();
 
     const safeLink = screen.getByRole('link', { name: 'Click safe' });
     expect(safeLink).toHaveAttribute('href', 'https://example.com');

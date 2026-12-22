@@ -122,6 +122,21 @@ export function SessionTranscriptPanel({
                     <p className="transcript-turn__user-text">{entry.text}</p>
                   )}
                 </div>
+                {(entry.toolCalls && entry.toolCalls.length > 0) ||
+                (entry.changedFiles && entry.changedFiles.length > 0) ? (
+                  <div className="transcript-turn__artifacts">
+                    {entry.toolCalls?.map((call, index) => (
+                      <span key={`${call.toolName}-${index}`} className="badge">
+                        {call.toolName}
+                      </span>
+                    ))}
+                    {entry.changedFiles?.map((file) => (
+                      <span key={file} className="badge badge--accent">
+                        {file}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </article>
             ))}
 

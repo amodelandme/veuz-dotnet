@@ -14,6 +14,27 @@ internal static class TargetRepoDocs
 {
     public const string GlossaryFileName = "GLOSSARY.md";
 
+    public static IReadOnlyList<string> FindDocsDirectories(TargetRepo repo)
+    {
+        var dirs = new List<string>();
+        foreach (var entry in Directory.EnumerateDirectories(repo.RootPath))
+        {
+            var dirName = Path.GetFileName(entry);
+            if (!string.Equals(dirName, "docs", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (repo.TryResolvePath(dirName, out var canonical)
+                && string.Equals(Path.GetFileName(canonical), dirName, StringComparison.OrdinalIgnoreCase))
+            {
+                dirs.Add(canonical);
+            }
+        }
+
+        return dirs;
+    }
+
     public static IReadOnlyList<DocSummary> ListDocuments(TargetRepo repo)
     {
         var seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
@@ -29,19 +50,8 @@ internal static class TargetRepoDocs
         }
 
         // Support both `docs/` and `Docs/` on case-sensitive filesystems.
-        foreach (var entry in Directory.EnumerateDirectories(repo.RootPath))
+        foreach (var docsDir in FindDocsDirectories(repo))
         {
-            var dirName = Path.GetFileName(entry);
-            if (!string.Equals(dirName, "docs", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!repo.TryResolvePath(dirName, out var docsDir))
-            {
-                continue;
-            }
-
             CollectMarkdownFiles(repo, docsDir, seen, results);
         }
 
@@ -84,7 +94,10 @@ internal static class TargetRepoDocs
         }
 
         var normalized = relativePath.Replace('\\', '/');
-        if (string.Equals(normalized, GlossaryFileName, StringComparison.OrdinalIgnoreCase))
+        var glossaryComparison = OperatingSystem.IsLinux()
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(normalized, GlossaryFileName, glossaryComparison))
         {
             return true;
         }
@@ -123,14 +136,14 @@ internal static class TargetRepoDocs
                 continue;
             }
 
-            if (!seen.Add(canonical))
+            // Also reject symlinks that stay inside the repo but point outside docs/ or GLOSSARY.md.
+            var rel = repo.ToRelativePath(canonical);
+            if (!IsAllowedDocRelativePath(rel) || !seen.Add(canonical))
             {
                 continue;
             }
 
-            var rel = repo.ToRelativePath(canonical);
-            var kind = ClassifyKind(rel);
-            results.Add(new DocSummary(rel, Path.GetFileName(canonical), kind));
+            results.Add(new DocSummary(rel, Path.GetFileName(canonical), ClassifyKind(rel)));
         }
 
         foreach (var subDir in Directory.EnumerateDirectories(directoryPath))
@@ -143,6 +156,14 @@ internal static class TargetRepoDocs
 
             var rawRel = Path.GetRelativePath(repo.RootPath, subDir).Replace(Path.DirectorySeparatorChar, '/');
             if (!repo.TryResolvePath(rawRel, out var canonicalSubDir))
+            {
+                continue;
+            }
+
+            var subRel = repo.ToRelativePath(canonicalSubDir);
+            var slashIndex = subRel.IndexOf('/');
+            var topDir = slashIndex > 0 ? subRel[..slashIndex] : subRel;
+            if (!string.Equals(topDir, "docs", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

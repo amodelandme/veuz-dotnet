@@ -57,6 +57,8 @@ describe('Session runner switch, transcript, and greenfield onboarding', () => {
           runner: 'codex',
           model: 'o3',
           text: 'Let us use minimal APIs.',
+          toolCalls: [{ toolName: 'command_execution', summary: 'dotnet test' }],
+          changedFiles: ['src/Program.cs'],
           handoffFrom: null,
           createdAt: '2026-12-21T00:00:01Z',
         },
@@ -101,6 +103,8 @@ describe('Session runner switch, transcript, and greenfield onboarding', () => {
 
     expect(await screen.findByText('Initial architecture prompt')).toBeInTheDocument();
     expect(screen.getByText('Let us use minimal APIs.')).toBeInTheDocument();
+    expect(screen.getByText('command_execution')).toBeInTheDocument();
+    expect(screen.getByText('src/Program.cs')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /greenfield onboarding/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/detected repo files/i)).toHaveTextContent('AGENTS.md');
     expect(screen.getByLabelText(/detected repo files/i)).toHaveTextContent('GLOSSARY.md');
@@ -118,6 +122,18 @@ describe('Session runner switch, transcript, and greenfield onboarding', () => {
       );
     });
     expect(await within(header).findByText(/handoff queued/i)).toBeInTheDocument();
+
+    const modelInput = within(header).getByRole('combobox', { name: /model/i });
+    await user.type(modelInput, 'gemini-2.5-pro{Enter}');
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/session/runner',
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ runner: 'gemini', model: 'gemini-2.5-pro' }),
+        }),
+      );
+    });
   });
 
   it('surfaces the onboarding banner on a greenfield repo and invokes the bundled onboarding Skill', async () => {

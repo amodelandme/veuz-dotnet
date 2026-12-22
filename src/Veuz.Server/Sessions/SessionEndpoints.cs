@@ -53,7 +53,7 @@ internal static class SessionEndpoints
             }
 
             var updated = await sessionStore.UpdateRunnerSelectionAsync(repo, runnerId.ToWireName(), model, ct);
-            targetRepoContext.Switch(repo, updated);
+            targetRepoContext.TryUpdateSession(repo, updated);
             var transcript = await sessionStore.LoadTranscriptAsync(repo, ct);
             return Results.Ok(ToResponse(repo, updated, transcript));
         });
@@ -78,7 +78,7 @@ internal static class SessionEndpoints
             }
 
             var updated = await sessionStore.AddSettledDecisionAsync(repo, request.Text.Trim(), ct);
-            targetRepoContext.Switch(repo, updated);
+            targetRepoContext.TryUpdateSession(repo, updated);
             var transcript = await sessionStore.LoadTranscriptAsync(repo, ct);
             return Results.Ok(ToResponse(repo, updated, transcript));
         });

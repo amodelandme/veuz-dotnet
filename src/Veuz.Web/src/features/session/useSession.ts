@@ -140,11 +140,13 @@ export function useSession(repoKey: string | null) {
           setError(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        activeRunRef.current = null;
-        setStreamingTurn(null);
-        await reloadSession().catch(() => {
-          // Preserve current transcript state if reload fails.
-        });
+        if (activeRunRef.current === controller) {
+          activeRunRef.current = null;
+          setStreamingTurn(null);
+          await reloadSession().catch(() => {
+            // Preserve current transcript state if reload fails.
+          });
+        }
       }
     },
     [session, reloadSession],

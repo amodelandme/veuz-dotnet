@@ -24,6 +24,10 @@ public sealed class DocsApiTests : IDisposable
         var symlinkPath = Path.Combine(_repo.RootPath, "docs", "adr", "9999-escape.md");
         File.CreateSymbolicLink(symlinkPath, outsideSecret);
 
+        // In-repo symlink pointing outside docs/ must also be excluded from listing.
+        var inRepoReadmeSymlink = Path.Combine(_repo.RootPath, "docs", "adr", "9998-readme.md");
+        File.CreateSymbolicLink(inRepoReadmeSymlink, Path.Combine(_repo.RootPath, "README.md"));
+
         await using var factory = new VeuzServerFactory(_repo.RootPath);
         using var client = factory.CreateClient();
 
@@ -35,6 +39,7 @@ public sealed class DocsApiTests : IDisposable
         Assert.Contains("docs/adr/0001-initial.md", paths);
         Assert.Contains("Docs/adr/0002-second.md", paths);
         Assert.DoesNotContain("docs/adr/9999-escape.md", paths);
+        Assert.DoesNotContain("docs/adr/9998-readme.md", paths);
         Assert.DoesNotContain("docs/notes.txt", paths);
         Assert.DoesNotContain("README.md", paths);
         Assert.Equal("glossary", docs[0].GetProperty("kind").GetString());
@@ -93,6 +98,7 @@ public sealed class DocsApiTests : IDisposable
     public async Task Generates_git_diff_after_save_untracked_diff_for_new_doc_and_unsaved_diff_for_draft()
     {
         _repo.WriteFile("docs/adr/0001-auth.md", "# Auth\n\nUse HS256.\n");
+        _repo.WriteFile("docs/adr/0003-crlf.md", "# CRLF\r\n\r\nBody.\r\n");
         _repo.CommitAll("initial commit");
         _repo.WriteFile("docs/adr/0002-new.md", "# New ADR\n\nFresh content.\n");
 
@@ -105,6 +111,14 @@ public sealed class DocsApiTests : IDisposable
             TestContext.Current.CancellationToken);
         Assert.Equal("clean", cleanDiff.GetProperty("source").GetString());
         Assert.Empty(cleanDiff.GetProperty("diff").GetString()!);
+
+        // Line-ending-only (CRLF vs LF) draft differences fall through instead of returning empty "unsaved".
+        var crlfResponse = await client.PostAsJsonAsync(
+            "/api/docs/diff",
+            new { path = "docs/adr/0003-crlf.md", content = "# CRLF\n\nBody.\n" },
+            TestContext.Current.CancellationToken);
+        var crlfDiff = await crlfResponse.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal("clean", crlfDiff.GetProperty("source").GetString());
 
         // Unsaved draft diff compares against disk content without writing to the repo.
         var unsavedResponse = await client.PostAsJsonAsync(

@@ -140,7 +140,7 @@ internal static class UnifiedDiff
         var midNew = newEnd - prefix;
 
         // Guard against huge quadratic DP tables on giant generated docs.
-        if (midOld * midNew > 400_000)
+        if ((long)midOld * midNew > 400_000)
         {
             for (var i = 0; i < midOld; i++)
             {

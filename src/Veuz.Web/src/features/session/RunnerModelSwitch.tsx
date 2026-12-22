@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgentRunnerId } from './sessionApi';
 
 const MODEL_SUGGESTIONS: Record<AgentRunnerId, string[]> = {
@@ -22,18 +22,23 @@ export function RunnerModelSwitch({
   onChange,
 }: RunnerModelSwitchProps) {
   const [modelDraft, setModelDraft] = useState(activeModel ?? '');
+  const lastCommittedRef = useRef<string | null>(activeModel ?? null);
 
   useEffect(() => {
-    setModelDraft(activeModel ?? '');
+    const normalized = activeModel ?? null;
+    setModelDraft(normalized ?? '');
+    lastCommittedRef.current = normalized;
   }, [activeModel, activeRunner]);
 
   function handleRunnerChange(nextRunner: AgentRunnerId) {
+    lastCommittedRef.current = null;
     onChange(nextRunner, null);
   }
 
   function commitModel() {
     const normalized = modelDraft.trim() || null;
-    if (normalized !== (activeModel ?? null)) {
+    if (normalized !== lastCommittedRef.current) {
+      lastCommittedRef.current = normalized;
       onChange(activeRunner, normalized);
     }
   }

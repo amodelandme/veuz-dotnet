@@ -14,6 +14,14 @@ import { SafeMarkdown } from './SafeMarkdown';
 
 type ViewMode = 'preview' | 'raw' | 'diff';
 
+const VIEW_MODE_LABELS: Record<ViewMode, string> = {
+  preview: 'Preview',
+  raw: 'Raw',
+  diff: 'Diff',
+};
+
+const SELF_SAVE_SUPPRESSION_MS = 250;
+
 interface DocViewerProps {
   /** Changes when the user switches Target Repo, resetting selection and reconnecting SSE. */
   repoKey: string;
@@ -35,6 +43,7 @@ export function DocViewer({ repoKey }: DocViewerProps) {
   const selectedPathRef = useRef(selectedPath);
   const isDirtyRef = useRef(isDirty);
   const modeRef = useRef(mode);
+  const lastSaveRef = useRef<{ path: string; timestamp: number } | null>(null);
   selectedPathRef.current = selectedPath;
   isDirtyRef.current = isDirty;
   modeRef.current = mode;
@@ -105,9 +114,13 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     return () => controller.abort();
   }, [repoKey, loadDocumentList]);
 
-  // Load content when selected path changes.
+  // Load content when selected path changes, or clear stale state when the last doc disappears.
   useEffect(() => {
     if (!selectedPath) {
+      setSavedContent('');
+      setDraftContent('');
+      setDiff(null);
+      setExternalChangePending(false);
       return;
     }
     const controller = new AbortController();
@@ -155,6 +168,15 @@ export function DocViewer({ repoKey }: DocViewerProps) {
       });
 
       if (payload.path === selectedPathRef.current) {
+        const lastSave = lastSaveRef.current;
+        if (
+          lastSave &&
+          lastSave.path === payload.path &&
+          Date.now() - lastSave.timestamp < SELF_SAVE_SUPPRESSION_MS
+        ) {
+          return;
+        }
+
         if (isDirtyRef.current) {
           setExternalChangePending(true);
         } else {
@@ -186,11 +208,15 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     setError(null);
     try {
       const saved = await saveDocContent(selectedPath, draftContent);
+      lastSaveRef.current = { path: selectedPath, timestamp: Date.now() };
       setSavedContent(saved.content);
       setDraftContent(saved.content);
       setExternalChangePending(false);
-      const updatedDiff = await fetchDocDiff(selectedPath);
-      setDiff(updatedDiff);
+      // When already on Diff mode, flipping isDirty -> false triggers the diff effect automatically.
+      if (modeRef.current !== 'diff') {
+        const updatedDiff = await fetchDocDiff(selectedPath);
+        setDiff(updatedDiff);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -243,21 +269,18 @@ export function DocViewer({ repoKey }: DocViewerProps) {
 
         <div className="doc-viewer__controls">
           <div className="segmented" role="tablist" aria-label="Document view mode">
-            {(['preview', 'raw', 'diff'] as const).map((tab) => {
-              const label = tab === 'preview' ? 'Preview' : tab === 'raw' ? 'Raw' : 'Diff';
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === tab}
-                  className="segmented__tab"
-                  onClick={() => setMode(tab)}
-                >
-                  {label}
-                </button>
-              );
-            })}
+            {(['preview', 'raw', 'diff'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={mode === tab}
+                className="segmented__tab"
+                onClick={() => setMode(tab)}
+              >
+                {VIEW_MODE_LABELS[tab]}
+              </button>
+            ))}
           </div>
           <button
             type="button"

@@ -298,41 +298,14 @@ public sealed class SessionStore : IDisposable
         return Convert.ToHexStringLower(hash);
     }
 
-    private static async Task WriteAtomicAsync<T>(
+    private static Task WriteAtomicAsync<T>(
         string destinationPath,
         T payload,
         string fileLabel,
-        CancellationToken ct)
-    {
-        var directory = Path.GetDirectoryName(destinationPath)!;
-        Directory.CreateDirectory(directory);
-
-        var tempPath = Path.Combine(directory, $".{fileLabel}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-            {
-                await JsonSerializer.SerializeAsync(stream, payload, JsonOptions, ct);
-            }
-
-            File.Move(tempPath, destinationPath, overwrite: true);
-        }
-        catch
-        {
-            TryDeleteFile(tempPath);
-            throw;
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // Best effort temp cleanup.
-        }
-    }
+        CancellationToken ct) =>
+        AtomicFileWriter.WriteStreamAsync(
+            destinationPath,
+            fileLabel,
+            (stream, token) => JsonSerializer.SerializeAsync(stream, payload, JsonOptions, token),
+            ct);
 }

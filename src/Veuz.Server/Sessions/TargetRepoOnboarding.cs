@@ -1,3 +1,4 @@
+using Veuz.Server.Docs;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Sessions;
@@ -35,16 +36,7 @@ internal static class TargetRepoOnboarding
 
     private static string? FindDocsDirectory(TargetRepo repo)
     {
-        foreach (var entry in Directory.EnumerateDirectories(repo.RootPath))
-        {
-            var name = Path.GetFileName(entry);
-            if (string.Equals(name, "docs", StringComparison.OrdinalIgnoreCase)
-                && repo.TryResolvePath(name, out _))
-            {
-                return name;
-            }
-        }
-
-        return null;
+        var dirs = TargetRepoDocs.FindDocsDirectories(repo);
+        return dirs.Count > 0 ? Path.GetFileName(dirs[0]) : null;
     }
 }

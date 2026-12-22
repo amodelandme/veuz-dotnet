@@ -13,6 +13,10 @@ function sanitizeUrl(url: string): string {
     return '';
   }
 
+  if (trimmed.startsWith('//')) {
+    return '';
+  }
+
   if (trimmed.startsWith('#') || trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
     return trimmed;
   }

@@ -111,8 +111,6 @@ internal static class AgentRunnerEndpoints
                 HandoffFrom: handoff?.From);
 
             await sessionStore.AppendTranscriptEntryAsync(repo, userEntry, ct);
-            var updatedSession = await sessionStore.RecordTurnInvocationAsync(repo, runnerName, model, ct);
-            targetRepoContext.Switch(repo, updatedSession);
 
             var turnRequest = new AgentTurnRequest(
                 Runner: runnerId,
@@ -124,7 +122,7 @@ internal static class AgentRunnerEndpoints
                 McpServers: mcpServers,
                 ContextHandoff: handoff?.Payload);
 
-            return new SseAgentRunResult(runner, turnRequest, sessionStore, handoff);
+            return new SseAgentRunResult(runner, turnRequest, sessionStore, targetRepoContext, handoff);
         });
 
         return app;
@@ -134,6 +132,7 @@ internal static class AgentRunnerEndpoints
         IAgentRunner runner,
         AgentTurnRequest turnRequest,
         SessionStore sessionStore,
+        TargetRepoContext targetRepoContext,
         SessionHandoff? handoff) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
@@ -150,6 +149,7 @@ internal static class AgentRunnerEndpoints
             var changedFiles = new HashSet<string>(StringComparer.Ordinal);
             var isError = false;
             var hasContent = false;
+            var completedSuccessfully = false;
 
             try
             {
@@ -206,6 +206,9 @@ internal static class AgentRunnerEndpoints
 
                             hasContent = true;
                             break;
+                        case AgentRunnerEventKind.Completed when !agentEvent.IsError && (agentEvent.ExitCode is null or 0):
+                            completedSuccessfully = true;
+                            break;
                     }
 
                     await WriteEventAsync(httpContext.Response, agentEvent, ct);
@@ -234,6 +237,8 @@ internal static class AgentRunnerEndpoints
             }
             finally
             {
+                // Deliberately use CancellationToken.None so partial assistant turns and completed
+                // handoff invocations still persist cleanly if the browser aborts the SSE stream.
                 if (hasContent)
                 {
                     var assistantEntry = new TranscriptEntry(
@@ -252,6 +257,17 @@ internal static class AgentRunnerEndpoints
                         turnRequest.TargetRepo,
                         assistantEntry,
                         CancellationToken.None);
+                }
+
+                // Only consume the pending handoff once the new runner actually delivered output or completed.
+                if (completedSuccessfully || (hasContent && !isError))
+                {
+                    var updatedSession = await sessionStore.RecordTurnInvocationAsync(
+                        turnRequest.TargetRepo,
+                        turnRequest.Runner.ToWireName(),
+                        turnRequest.Model,
+                        CancellationToken.None);
+                    targetRepoContext.TryUpdateSession(turnRequest.TargetRepo, updatedSession);
                 }
             }
         }
