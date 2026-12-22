@@ -31,12 +31,7 @@ internal sealed class CodexAgentRunner(ICliProcessRunner processRunner) : IAgent
             Arguments: arguments,
             WorkingDirectory: request.TargetRepo.RootPath,
             EnvironmentVariables: new Dictionary<string, string?>(),
-            StandardInput: RuntimeInjection.ComposePromptWithContext(
-                request.Prompt,
-                request.ContextHandoff,
-                request.Skills,
-                request.QueuedFeedback,
-                request.ContextChip));
+            StandardInput: RuntimeInjection.ComposePromptWithContext(request));
 
         await foreach (var agentEvent in AgentRunnerStreamLoop.RunAsync(processRunner, invocation, MapEvent, ct))
         {

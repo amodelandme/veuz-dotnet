@@ -31,29 +31,25 @@ internal static partial class RuntimeInjection
         return builder.ToString();
     }
 
-    public static string? ComposeContextAndSkills(
-        string? contextHandoff,
-        IReadOnlyList<BundledSkill>? skills,
-        string? queuedFeedback = null,
-        string? contextChip = null)
+    public static string? ComposeContextAndSkills(AgentTurnRequest request)
     {
         var sections = new List<string>(4);
-        if (!string.IsNullOrWhiteSpace(contextHandoff))
+        if (!string.IsNullOrWhiteSpace(request.ContextHandoff))
         {
-            sections.Add(contextHandoff.Trim());
+            sections.Add(request.ContextHandoff.Trim());
         }
 
-        if (!string.IsNullOrWhiteSpace(queuedFeedback))
+        if (!string.IsNullOrWhiteSpace(request.QueuedFeedback))
         {
-            sections.Add(queuedFeedback.Trim());
+            sections.Add(request.QueuedFeedback.Trim());
         }
 
-        if (!string.IsNullOrWhiteSpace(contextChip))
+        if (!string.IsNullOrWhiteSpace(request.ContextChip))
         {
-            sections.Add(contextChip.Trim());
+            sections.Add(request.ContextChip.Trim());
         }
 
-        var skillsBlock = FormatSkillsBlock(skills);
+        var skillsBlock = FormatSkillsBlock(request.Skills);
         if (skillsBlock is not null)
         {
             sections.Add(skillsBlock.TrimEnd());
@@ -62,18 +58,10 @@ internal static partial class RuntimeInjection
         return sections.Count == 0 ? null : string.Join("\n\n", sections);
     }
 
-    public static string ComposePromptWithSkills(string prompt, IReadOnlyList<BundledSkill>? skills) =>
-        ComposePromptWithContext(prompt, contextHandoff: null, skills);
-
-    public static string ComposePromptWithContext(
-        string prompt,
-        string? contextHandoff,
-        IReadOnlyList<BundledSkill>? skills,
-        string? queuedFeedback = null,
-        string? contextChip = null)
+    public static string ComposePromptWithContext(AgentTurnRequest request)
     {
-        var contextBlock = ComposeContextAndSkills(contextHandoff, skills, queuedFeedback, contextChip);
-        return contextBlock is null ? prompt : $"{contextBlock}\n\n## User Request\n{prompt}";
+        var contextBlock = ComposeContextAndSkills(request);
+        return contextBlock is null ? request.Prompt : $"{contextBlock}\n\n## User Request\n{request.Prompt}";
     }
 
     public static IReadOnlyList<string> BuildCodexMcpOverrides(IReadOnlyList<McpServerConfig>? servers)

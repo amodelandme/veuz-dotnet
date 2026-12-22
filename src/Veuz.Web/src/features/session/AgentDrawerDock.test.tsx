@@ -417,4 +417,68 @@ describe('Universal bottom prompt bar and resizable Agent Drawer (Stages 2–5)'
     await user.click(screen.getByRole('button', { name: /open agent drawer/i }));
     expect(await screen.findByText('Stability is 0.75 across 4 edges.')).toBeInTheDocument();
   });
+
+  it('surfaces runner-switch errors while collapsed and cleans up active drag listeners when Esc closes the drawer mid-drag', async () => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1000 });
+
+    const currentSession = makeBaseSession();
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.endsWith('/api/session') && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(jsonResponse(currentSession));
+      }
+      if (url.endsWith('/api/session/runner') && init?.method === 'PUT') {
+        return Promise.resolve(
+          jsonResponse(
+            { title: 'Invalid model identifier.', detail: "Model names must not start with '-'." },
+            400,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(
+      <DockTestHarness
+        sampleContext={{
+          kind: 'review-finding',
+          id: 'rf-1',
+          label: 'Missing null guard',
+          summary: 'Validate input.',
+        }}
+      />,
+    );
+
+    const bar = await screen.findByRole('region', { name: /agent prompt bar/i });
+    const modelInput = await within(bar).findByRole('combobox', { name: /model/i });
+    await user.clear(modelInput);
+    await user.type(modelInput, '--bad-flag{Enter}');
+
+    // Error alert must be visible even while the Agent Drawer remains closed.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid model identifier/i);
+    expect(screen.queryByRole('region', { name: /agent drawer/i })).not.toBeInTheDocument();
+
+    // Open drawer, start dragging the resize handle, press Esc mid-drag, then fire pointermove.
+    await user.click(within(bar).getByRole('button', { name: /open agent drawer/i }));
+    const drawer = await screen.findByRole('region', { name: /agent drawer/i });
+    const handle = within(drawer).getByRole('button', { name: /resize agent drawer/i });
+
+    fireEvent.pointerDown(handle, { button: 0, clientY: 580, pointerId: 7 });
+    fireEvent.pointerMove(window, { clientY: 480, pointerId: 7 });
+    expect(drawer.style.height).toBe('52vh');
+
+    // Dismiss via Esc while pointer is still held -> cancels drag & detaches window listeners.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('region', { name: /agent drawer/i })).not.toBeInTheDocument();
+
+    // Subsequent pointermove events must NOT mutate drawer height behind the scenes.
+    fireEvent.pointerMove(window, { clientY: 100, pointerId: 7 });
+    fireEvent.pointerUp(window, { pointerId: 7 });
+
+    await user.click(within(bar).getByRole('button', { name: /open agent drawer/i }));
+    const reopened = await screen.findByRole('region', { name: /agent drawer/i });
+    expect(reopened.style.height).toBe('52vh');
+  });
 });

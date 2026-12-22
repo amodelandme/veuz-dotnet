@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { SafeMarkdown } from '../docs';
-import { ContextChip } from './ContextChip';
 import { OnboardingBanner } from './OnboardingBanner';
 import type { SessionState } from './sessionApi';
-import { TurnTraceAndArtifacts } from './TurnTraceAndArtifacts';
+import { TranscriptFeed } from './TranscriptFeed';
 import type { PendingUserTurn, StreamingTurn } from './useSession';
 
 interface SessionTranscriptPanelProps {
@@ -73,8 +71,6 @@ export function SessionTranscriptPanel({
     contextFiles.push(`${session.onboarding.docsDirectory}/`);
   }
 
-  let questionIndex = 0;
-
   return (
     <section className="panel transcript-panel" aria-label="Grilling transcript">
       <div className="transcript-panel__header">
@@ -123,150 +119,18 @@ export function SessionTranscriptPanel({
       ) : null}
 
       <div className="transcript-panel__list">
-        {loading && !session ? (
-          <div className="doc-viewer__empty">Loading Session transcript…</div>
-        ) : session && session.transcript.length === 0 && !pendingUserTurn && !streamingTurn ? (
-          <div className="doc-viewer__empty">
-            Start grilling below. Turns, settled decisions, and inline ADR comments are stored externally in your veuz-dotnet Session folder.
-          </div>
-        ) : (
-          <>
-            {session?.transcript.map((entry) => {
-              if (entry.role === 'user') {
-                questionIndex += 1;
-              }
-              const currentQuestionNumber = questionIndex > 0 ? questionIndex : null;
-              const isAssistant = entry.role === 'assistant';
-              const isSettled = isAssistant && entry.status === 'settled';
-              const showStatusControls = isAssistant && !entry.isError;
-
-              return (
-                <article
-                  key={entry.id}
-                  className={`transcript-turn transcript-turn--${entry.role}${
-                    isSettled ? ' transcript-turn--settled' : ''
-                  }`}
-                >
-                  {entry.handoffFrom ? (
-                    <div className="transcript-turn__handoff" role="note">
-                      Context handed off from <code>{entry.handoffFrom.runner}</code>
-                      {entry.handoffFrom.model ? ` (${entry.handoffFrom.model})` : ''} to{' '}
-                      <code>{entry.runner}</code>
-                      {entry.model ? ` (${entry.model})` : ''}
-                    </div>
-                  ) : null}
-
-                  <div className="transcript-turn__meta">
-                    <div className="transcript-turn__meta-left">
-                      {currentQuestionNumber !== null ? (
-                        <span className="badge">Q{currentQuestionNumber}</span>
-                      ) : null}
-                      <strong>{entry.role === 'user' ? 'You' : 'Agent'}</strong>
-                      <span className="badge">
-                        {entry.runner}
-                        {entry.model ? ` · ${entry.model}` : ''}
-                      </span>
-                      {entry.skillIds && entry.skillIds.length > 0 ? (
-                        <span className="badge badge--accent">{entry.skillIds.join(', ')}</span>
-                      ) : null}
-                      {entry.queuedFeedbackSummary ? (
-                        <span className="badge badge--warn">Batched: {entry.queuedFeedbackSummary}</span>
-                      ) : null}
-                      {entry.contextReference ? (
-                        <ContextChip context={entry.contextReference} compact />
-                      ) : null}
-                      {entry.isError ? <span className="badge badge--danger">Error</span> : null}
-                    </div>
-
-                    {showStatusControls ? (
-                      <div className="transcript-turn__meta-right">
-                        <span className={`badge ${isSettled ? 'badge--settled' : 'badge--accent'}`}>
-                          {isSettled ? 'Settled' : 'Active'}
-                        </span>
-                        <button
-                          type="button"
-                          className="button button--compact"
-                          disabled={busy}
-                          onClick={() => onToggleTurnStatus(entry.id, isSettled ? 'active' : 'settled')}
-                        >
-                          {isSettled ? 'Reopen' : 'Mark Settled'}
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="transcript-turn__body">
-                    {isAssistant ? (
-                      <SafeMarkdown content={entry.text} />
-                    ) : (
-                      <p className="transcript-turn__user-text">{entry.text}</p>
-                    )}
-                  </div>
-
-                  <TurnTraceAndArtifacts
-                    thinking={entry.thinking ?? null}
-                    toolCalls={entry.toolCalls ?? null}
-                    changedFiles={entry.changedFiles ?? null}
-                  />
-                </article>
-              );
-            })}
-
-            {pendingUserTurn ? (
-              <article className="transcript-turn transcript-turn--user">
-                <div className="transcript-turn__meta">
-                  <div className="transcript-turn__meta-left">
-                    <span className="badge">Q{questionIndex + 1}</span>
-                    <strong>You</strong>
-                    <span className="badge">
-                      {pendingUserTurn.runner}
-                      {pendingUserTurn.model ? ` · ${pendingUserTurn.model}` : ''}
-                    </span>
-                    {pendingUserTurn.queuedFeedbackSummary ? (
-                      <span className="badge badge--warn">Batched: {pendingUserTurn.queuedFeedbackSummary}</span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="transcript-turn__body">
-                  <p className="transcript-turn__user-text">{pendingUserTurn.text}</p>
-                </div>
-              </article>
-            ) : null}
-
-            {streamingTurn ? (
-              <article className="transcript-turn transcript-turn--assistant transcript-turn--streaming">
-                <div className="transcript-turn__meta">
-                  <div className="transcript-turn__meta-left">
-                    <span className="badge">Q{questionIndex + (pendingUserTurn ? 1 : 0)}</span>
-                    <strong>Agent</strong>
-                    <span className="badge">
-                      {streamingTurn.runner}
-                      {streamingTurn.model ? ` · ${streamingTurn.model}` : ''}
-                    </span>
-                    <span className="badge badge--accent">Active</span>
-                    {streamingTurn.status ? (
-                      <span className="transcript-turn__status">{streamingTurn.status}</span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="transcript-turn__body">
-                  {streamingTurn.text ? (
-                    <SafeMarkdown content={streamingTurn.text} />
-                  ) : (
-                    <span className="transcript-turn__status">Working…</span>
-                  )}
-                </div>
-
-                <TurnTraceAndArtifacts
-                  thinking={streamingTurn.thinking || null}
-                  toolCalls={streamingTurn.toolCalls}
-                  changedFiles={streamingTurn.changedFiles}
-                />
-              </article>
-            ) : null}
-          </>
-        )}
+        <TranscriptFeed
+          entries={session?.transcript ?? []}
+          pendingUserTurn={pendingUserTurn}
+          streamingTurn={streamingTurn}
+          loading={loading}
+          hasSession={Boolean(session)}
+          loadingMessage="Loading Session transcript…"
+          emptyMessage="Start grilling below. Turns, settled decisions, and inline ADR comments are stored externally in your veuz-dotnet Session folder."
+          showQuestionNumbers
+          busy={busy}
+          onToggleTurnStatus={onToggleTurnStatus}
+        />
       </div>
 
       <div className="transcript-panel__footer">

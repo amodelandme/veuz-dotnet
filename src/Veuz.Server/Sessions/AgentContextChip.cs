@@ -3,6 +3,59 @@ using System.Text;
 
 namespace Veuz.Server.Sessions;
 
+/// <summary>Canonical Stage 2–5 artifact kinds attachable as a context chip.</summary>
+public enum AgentContextKind
+{
+    Ticket,
+    Diagnostic,
+    BoundaryViolation,
+    CallGraphSymbol,
+    ReviewFinding,
+}
+
+public static class AgentContextKinds
+{
+    private static readonly (AgentContextKind Kind, string WireName)[] Mappings =
+    [
+        (AgentContextKind.Ticket, "ticket"),
+        (AgentContextKind.Diagnostic, "diagnostic"),
+        (AgentContextKind.BoundaryViolation, "boundary-violation"),
+        (AgentContextKind.CallGraphSymbol, "call-graph-symbol"),
+        (AgentContextKind.ReviewFinding, "review-finding"),
+    ];
+
+    public static string WireNamesDisplay { get; } = string.Join(", ", Mappings.Select(m => m.WireName));
+
+    public static bool TryParse(string? value, out AgentContextKind kind)
+    {
+        var normalized = value?.Trim();
+        if (!string.IsNullOrEmpty(normalized))
+        {
+            foreach (var mapping in Mappings)
+            {
+                if (string.Equals(normalized, mapping.WireName, StringComparison.OrdinalIgnoreCase))
+                {
+                    kind = mapping.Kind;
+                    return true;
+                }
+            }
+        }
+
+        kind = default;
+        return false;
+    }
+
+    public static string ToWireName(this AgentContextKind kind) => kind switch
+    {
+        AgentContextKind.Ticket => "ticket",
+        AgentContextKind.Diagnostic => "diagnostic",
+        AgentContextKind.BoundaryViolation => "boundary-violation",
+        AgentContextKind.CallGraphSymbol => "call-graph-symbol",
+        AgentContextKind.ReviewFinding => "review-finding",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported context chip kind."),
+    };
+}
+
 /// <summary>
 /// Typed reference to a selectable Stage 2–5 artifact (ticket, diagnostic, boundary violation,
 /// Call Graph symbol, or review finding) attached to a prompt as a context chip.
@@ -23,15 +76,6 @@ internal static class AgentContextChipBuilder
     private const int MaxFieldLength = 240;
     private const int MaxSummaryLength = 4000;
 
-    private static readonly HashSet<string> AllowedKinds = new(StringComparer.Ordinal)
-    {
-        "ticket",
-        "diagnostic",
-        "boundary-violation",
-        "call-graph-symbol",
-        "review-finding",
-    };
-
     public static bool TryNormalize(
         AgentContextReference? raw,
         out AgentContextReference? normalized,
@@ -44,11 +88,10 @@ internal static class AgentContextChipBuilder
             return true;
         }
 
-        var kind = raw.Kind?.Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(kind) || !AllowedKinds.Contains(kind))
+        if (!AgentContextKinds.TryParse(raw.Kind, out var parsedKind))
         {
             normalized = null;
-            error = "Context chip kind must be one of: ticket, diagnostic, boundary-violation, call-graph-symbol, or review-finding.";
+            error = $"Context chip kind must be one of: {AgentContextKinds.WireNamesDisplay}.";
             return false;
         }
 
@@ -83,7 +126,7 @@ internal static class AgentContextChipBuilder
             ? string.Empty
             : Truncate(raw.Summary.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim(), MaxSummaryLength);
 
-        normalized = new AgentContextReference(kind, id, label, summary, sourceLocation);
+        normalized = new AgentContextReference(parsedKind.ToWireName(), id, label, summary, sourceLocation);
         error = null;
         return true;
     }
@@ -93,13 +136,13 @@ internal static class AgentContextChipBuilder
         var builder = new StringBuilder();
         builder.AppendLine("## Selected Context");
         builder.AppendLine("The user attached the following Stage artifact as context for this request:");
-        builder.Append("- **Kind:** ").AppendLine(FormatInlineCode(context.Kind));
-        builder.Append("- **ID:** ").AppendLine(FormatInlineCode(context.Id));
-        builder.Append("- **Label:** ").AppendLine(FormatInlineCode(context.Label));
+        builder.Append("- **Kind:** ").AppendLine(MarkdownPromptFormatting.FormatInlineCodeSpan(context.Kind));
+        builder.Append("- **ID:** ").AppendLine(MarkdownPromptFormatting.FormatInlineCodeSpan(context.Id));
+        builder.Append("- **Label:** ").AppendLine(MarkdownPromptFormatting.FormatInlineCodeSpan(context.Label));
 
         if (!string.IsNullOrWhiteSpace(context.SourceLocation))
         {
-            builder.Append("- **Location:** ").AppendLine(FormatInlineCode(context.SourceLocation));
+            builder.Append("- **Location:** ").AppendLine(MarkdownPromptFormatting.FormatInlineCodeSpan(context.SourceLocation));
         }
 
         if (!string.IsNullOrWhiteSpace(context.Summary))
@@ -135,29 +178,4 @@ internal static class AgentContextChipBuilder
 
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : $"{value[..maxLength]}...";
-
-    private static string FormatInlineCode(string value)
-    {
-        var longestRun = 0;
-        var currentRun = 0;
-        foreach (var ch in value)
-        {
-            if (ch == '`')
-            {
-                currentRun++;
-                if (currentRun > longestRun)
-                {
-                    longestRun = currentRun;
-                }
-            }
-            else
-            {
-                currentRun = 0;
-            }
-        }
-
-        var delimiter = new string('`', longestRun + 1);
-        var needsPadding = value.StartsWith('`') || value.EndsWith('`');
-        return needsPadding ? $"{delimiter} {value} {delimiter}" : $"{delimiter}{value}{delimiter}";
-    }
 }
