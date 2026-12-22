@@ -11,10 +11,10 @@ internal static partial class GitHubMarkdownSummary
 {
     private const int DefaultMaxExcerptLength = 220;
 
-    [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+.+$")]
+    [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+(?<text>.+)$")]
     private static partial Regex TaskCheckboxRegex();
 
-    [GeneratedRegex(@"^\s*#{1,6}\s+(?<heading>.+?)\s*#*\s*$")]
+    [GeneratedRegex(@"^\s*(?<level>#{1,6})\s+(?<heading>.+?)\s*#*\s*$")]
     private static partial Regex HeadingRegex();
 
     [GeneratedRegex(@"\[(?<text>[^\]]+)\]\([^)]+\)")]
@@ -26,32 +26,47 @@ internal static partial class GitHubMarkdownSummary
     [GeneratedRegex(@"\*{1,2}([^*]+)\*{1,2}|_{1,2}([^_]+)_{1,2}")]
     private static partial Regex EmphasisRegex();
 
-    public static GitHubAcceptanceCriteriaSummary CountAcceptanceCriteria(string? markdown)
+    public static IReadOnlyList<TicketCriterion> ExtractCriteria(string markdown)
     {
-        if (string.IsNullOrWhiteSpace(markdown))
-        {
-            return new GitHubAcceptanceCriteriaSummary(0, 0);
-        }
+        var lines = ExtractSection(markdown, "acceptance criteria") ?? EnumerateUnfencedLines(markdown);
+        return lines.Select(line => TaskCheckboxRegex().Match(line))
+            .Where(match => match.Success)
+            .Select(match => new TicketCriterion(
+                match.Groups["text"].Value.Trim(),
+                match.Groups["state"].Value != " "))
+            .ToArray();
+    }
 
-        var total = 0;
-        var completed = 0;
+    public static string ExtractPublicSeam(string markdown)
+    {
+        // The standard to-tickets template describes the boundary under "What to build".
+        var section = ExtractSection(markdown, "public seam / boundary", "public seam", "boundary", "public seam/boundary")
+            ?? ExtractSection(markdown, "what to build");
+        return section is null ? ExtractExcerpt(markdown) : string.Join('\n', section).Trim();
+    }
 
+    private static IEnumerable<string>? ExtractSection(string markdown, params string[] names)
+    {
+        List<string>? section = null;
+        var depth = 0;
         foreach (var line in EnumerateUnfencedLines(markdown))
         {
-            var match = TaskCheckboxRegex().Match(line);
-            if (!match.Success)
+            var heading = HeadingRegex().Match(line);
+            if (heading.Success)
             {
-                continue;
+                var level = heading.Groups["level"].Length;
+                if (section is not null && level <= depth) break;
+                if (section is null && names.Contains(heading.Groups["heading"].Value.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    section = [];
+                    depth = level;
+                    continue;
+                }
             }
-
-            total++;
-            if (string.Equals(match.Groups["state"].Value, "x", StringComparison.OrdinalIgnoreCase))
-            {
-                completed++;
-            }
+            section?.Add(line);
         }
 
-        return new GitHubAcceptanceCriteriaSummary(total, completed);
+        return section;
     }
 
     public static string ExtractExcerpt(string? markdown, int maxLength = DefaultMaxExcerptLength)

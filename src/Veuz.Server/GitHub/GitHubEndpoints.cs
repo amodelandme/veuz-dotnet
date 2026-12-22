@@ -10,6 +10,8 @@ internal static class GitHubEndpoints
 
         group.MapGet("/board", async (
             int? leadIssue,
+            bool? liveWork,
+            GitClient git,
             TargetRepoContext context,
             IGitHubIssuesClient githubClient,
             CancellationToken ct) =>
@@ -19,7 +21,7 @@ internal static class GitHubEndpoints
                 return Results.Problem(
                     statusCode: StatusCodes.Status404NotFound,
                     title: "No Target Repo is open.",
-                    detail: "Open or clone a git repository before loading Stage 2 GitHub Issues.");
+                    detail: "Open or clone a git repository before loading GitHub Issues.");
             }
 
             if (leadIssue is <= 0)
@@ -36,7 +38,13 @@ internal static class GitHubEndpoints
                 return MapGitHubError(result.Error!);
             }
 
-            return Results.Ok(result.Board);
+            var board = result.Board!;
+            if (liveWork == true)
+            {
+                board = board with { Worktrees = await git.ListWorktreesAsync(repo, ct) };
+            }
+
+            return Results.Ok(board);
         });
 
         group.MapGet("/triage", async (string? label, string? cursor, TargetRepoContext context,

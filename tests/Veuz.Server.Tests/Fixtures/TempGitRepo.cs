@@ -71,7 +71,7 @@ public sealed class TempGitRepo : IDisposable
         }
     }
 
-    private static void RunGit(string workingDirectory, params string[] arguments) =>
+    public static void RunGit(string workingDirectory, params string[] arguments) =>
         _ = RunGitOutput(workingDirectory, arguments);
 
     private static string RunGitOutput(string workingDirectory, params string[] arguments)

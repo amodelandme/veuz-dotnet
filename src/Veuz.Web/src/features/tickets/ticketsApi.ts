@@ -45,6 +45,9 @@ export interface GitHubKanbanTicket {
   excerpt: string;
   labels: string[];
   assignees: string[];
+  dependencyNumbers: number[];
+  publicSeam: string;
+  criteria: { text: string; completed: boolean }[];
   openBlockers: GitHubBlockerRef[];
   acceptanceCriteria: GitHubAcceptanceCriteriaSummary;
 }
@@ -56,7 +59,15 @@ export interface GitHubKanbanColumns {
   done: GitHubKanbanTicket[];
 }
 
+export interface GitWorktree {
+  branch: string | null;
+  path: string;
+  active: boolean;
+  issueNumber: number | null;
+}
+
 export interface GitHubBoardResponse {
+  worktrees?: GitWorktree[] | null;
   repository: string;
   leadIssue: GitHubLeadIssueSummary | null;
   leadCandidates: GitHubLeadCandidate[];
@@ -98,15 +109,19 @@ export const KANBAN_COLUMNS: readonly KanbanColumnMetadata[] = [
   },
 ];
 
-const COLUMN_TITLE_BY_ID: ReadonlyMap<GitHubKanbanColumnId, string> = new Map(
+export const COLUMN_TITLE_BY_ID: ReadonlyMap<GitHubKanbanColumnId, string> = new Map(
   KANBAN_COLUMNS.map((column) => [column.id, column.title]),
 );
 
 export async function fetchGitHubBoard(
   leadIssue?: number | null,
   signal?: AbortSignal,
+  liveWork = false,
 ): Promise<GitHubBoardResponse> {
-  const query = leadIssue ? `?leadIssue=${encodeURIComponent(String(leadIssue))}` : '';
+  const params = new URLSearchParams();
+  if (leadIssue) params.set('leadIssue', String(leadIssue));
+  if (liveWork) params.set('liveWork', 'true');
+  const query = params.size ? `?${params}` : '';
   const response = await fetch(`/api/github/board${query}`, signal ? { signal } : {});
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load GitHub Issues board'));

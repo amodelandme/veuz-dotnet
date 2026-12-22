@@ -56,6 +56,12 @@ public sealed class GitClient
         return true;
     }
 
+    internal async Task<IReadOnlyList<GitWorktree>?> ListWorktreesAsync(TargetRepo repo, CancellationToken ct = default)
+    {
+        var result = await RunAsync(["worktree", "list", "--porcelain", "-z"], repo.RootPath, ct);
+        return result.Success ? GitWorktree.Parse(result.StdOut, repo.RootPath) : null;
+    }
+
     internal Task<string[]> ListFilesAsync(string root, string pattern, bool includeTracked, CancellationToken ct)
     {
         string[] args = includeTracked
