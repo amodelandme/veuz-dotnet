@@ -81,7 +81,8 @@ internal static class QueuedFeedbackBuilder
                 builder.Append(": ").AppendLine(comment.Body);
                 if (!string.IsNullOrWhiteSpace(comment.BlockExcerpt))
                 {
-                    builder.Append("  Anchored block: ").AppendLine(FormatInlineCodeSpan(comment.BlockExcerpt));
+                    builder.Append("  Anchored block: ")
+                        .AppendLine(MarkdownPromptFormatting.FormatInlineCodeSpan(comment.BlockExcerpt));
                 }
             }
         }
@@ -93,7 +94,7 @@ internal static class QueuedFeedbackBuilder
             foreach (var edit in edits)
             {
                 var diffBody = edit.Diff.TrimEnd();
-                var fence = ComputeFence(diffBody);
+                var fence = MarkdownPromptFormatting.ComputeFence(diffBody);
                 builder.Append("#### ").AppendLine(edit.DocPath);
                 builder.Append(fence).AppendLine("diff");
                 builder.AppendLine(diffBody);
@@ -117,53 +118,5 @@ internal static class QueuedFeedbackBuilder
         var commentWord = commentsCount == 1 ? "comment" : "comments";
         var editWord = editsCount == 1 ? "edit" : "edits";
         return $"{commentsCount} {commentWord} · {editsCount} {editWord}";
-    }
-
-    private static string ComputeFence(string content)
-    {
-        var longestRun = 0;
-        var currentRun = 0;
-        foreach (var ch in content)
-        {
-            if (ch == '`')
-            {
-                currentRun++;
-                if (currentRun > longestRun)
-                {
-                    longestRun = currentRun;
-                }
-            }
-            else
-            {
-                currentRun = 0;
-            }
-        }
-
-        return new string('`', Math.Max(3, longestRun + 1));
-    }
-
-    private static string FormatInlineCodeSpan(string value)
-    {
-        var longestRun = 0;
-        var currentRun = 0;
-        foreach (var ch in value)
-        {
-            if (ch == '`')
-            {
-                currentRun++;
-                if (currentRun > longestRun)
-                {
-                    longestRun = currentRun;
-                }
-            }
-            else
-            {
-                currentRun = 0;
-            }
-        }
-
-        var delimiter = new string('`', longestRun + 1);
-        var needsPadding = value.StartsWith('`') || value.EndsWith('`');
-        return needsPadding ? $"{delimiter} {value} {delimiter}" : $"{delimiter}{value}{delimiter}";
     }
 }

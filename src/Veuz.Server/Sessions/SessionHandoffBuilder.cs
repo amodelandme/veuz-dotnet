@@ -100,6 +100,20 @@ internal static class SessionHandoffBuilder
                 .Append(entry.IsError ? " [ERROR]: " : ": ")
                 .AppendLine(Truncate(entry.Text, MaxTurnChars));
 
+            if (entry.ContextReference is { } contextRef)
+            {
+                builder.Append("  Context: [")
+                    .Append(contextRef.Kind)
+                    .Append("] ")
+                    .Append(contextRef.Label);
+                if (!string.IsNullOrWhiteSpace(contextRef.SourceLocation))
+                {
+                    builder.Append(" (").Append(contextRef.SourceLocation).Append(')');
+                }
+
+                builder.AppendLine();
+            }
+
             if (entry.ChangedFiles is { Count: > 0 })
             {
                 builder.Append("  Changed files: ").AppendLine(string.Join(", ", entry.ChangedFiles));
