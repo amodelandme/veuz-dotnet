@@ -122,4 +122,44 @@ describe('Repo Picker', () => {
       }),
     );
   });
+
+  it('can be dismissed when a Target Repo is already open', async () => {
+    stubFetch((url) =>
+      url.endsWith('/api/target-repo')
+        ? jsonResponse({ name: 'existing-repo', rootPath: '/repos/existing-repo' })
+        : jsonResponse({}, 404),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await within(screen.getByRole('banner')).findByText('existing-repo')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /switch target repo/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /open target repo/i });
+    await user.click(within(dialog).getByRole('button', { name: /close repo picker/i }));
+
+    expect(screen.queryByRole('dialog', { name: /open target repo/i })).not.toBeInTheDocument();
+  });
+
+  it('validates empty fields before sending requests', async () => {
+    const fetchMock = stubFetch((url) =>
+      url.endsWith('/api/target-repo')
+        ? jsonResponse({ title: 'No Target Repo is open.', status: 404 }, 404)
+        : jsonResponse({}, 404),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const dialog = await screen.findByRole('dialog', { name: /open target repo/i });
+    await user.click(within(dialog).getByRole('button', { name: /open repo/i }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/enter the path/i);
+
+    await user.click(within(dialog).getByRole('tab', { name: /clone from url/i }));
+    await user.click(within(dialog).getByRole('button', { name: /clone repo/i }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/enter a git repository url/i);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

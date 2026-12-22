@@ -23,6 +23,19 @@ export function RepoPicker({ onRepoOpened, onClose }: RepoPickerProps) {
     setError(null);
   }
 
+  async function runSubmit(action: () => Promise<TargetRepo>, fallbackMessage: string) {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const repo = await action();
+      onRepoOpened(repo);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : fallbackMessage);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleOpenSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = localPath.trim();
@@ -31,16 +44,7 @@ export function RepoPicker({ onRepoOpened, onClose }: RepoPickerProps) {
       return;
     }
 
-    setSubmitting(true);
-    setError(null);
-    try {
-      const repo = await openTargetRepo(trimmed);
-      onRepoOpened(repo);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to open repository.');
-    } finally {
-      setSubmitting(false);
-    }
+    await runSubmit(() => openTargetRepo(trimmed), 'Failed to open repository.');
   }
 
   async function handleCloneSubmit(event: FormEvent<HTMLFormElement>) {
@@ -56,16 +60,7 @@ export function RepoPicker({ onRepoOpened, onClose }: RepoPickerProps) {
       return;
     }
 
-    setSubmitting(true);
-    setError(null);
-    try {
-      const repo = await cloneTargetRepo(trimmedUrl, trimmedDest);
-      onRepoOpened(repo);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to clone repository.');
-    } finally {
-      setSubmitting(false);
-    }
+    await runSubmit(() => cloneTargetRepo(trimmedUrl, trimmedDest), 'Failed to clone repository.');
   }
 
   return (

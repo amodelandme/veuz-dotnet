@@ -2,6 +2,9 @@ using Veuz.Server.Sessions;
 
 namespace Veuz.Server.TargetRepos;
 
+/// <summary>Atomic snapshot of the active Target Repo and its external Session metadata.</summary>
+public sealed record TargetRepoSnapshot(TargetRepo? Repo, SessionMetadata? Session);
+
 /// <summary>
 /// Thread-safe holder for the active Target Repo and its external Session metadata.
 /// A singleton so the Repo Picker can switch repositories without restarting the server.
@@ -24,15 +27,12 @@ public sealed class TargetRepoContext(TargetRepo? current = null, SessionMetadat
         }
     }
 
-    /// <summary>The active Session metadata for <see cref="Current"/>, if one is open.</summary>
-    public SessionMetadata? CurrentSession
+    /// <summary>Returns both the active Target Repo and its Session metadata under one lock.</summary>
+    public TargetRepoSnapshot GetSnapshot()
     {
-        get
+        lock (_gate)
         {
-            lock (_gate)
-            {
-                return _currentSession;
-            }
+            return new TargetRepoSnapshot(_current, _currentSession);
         }
     }
 

@@ -10,9 +10,12 @@ internal static class TargetRepoEndpoints
         var group = app.MapGroup("/api/target-repo");
 
         group.MapGet("/", (TargetRepoContext context) =>
-            context.Current is { } repo
-                ? Results.Ok(ToResponse(repo, context.CurrentSession))
-                : NoTargetRepo());
+        {
+            var snapshot = context.GetSnapshot();
+            return snapshot.Repo is { } repo
+                ? Results.Ok(ToResponse(repo, snapshot.Session))
+                : NoTargetRepo();
+        });
 
         group.MapPost("/open", async (
             OpenTargetRepoRequest request,
@@ -41,9 +44,7 @@ internal static class TargetRepoEndpoints
                     $"'{trimmedPath}' is not inside a git repository.");
             }
 
-            var session = await sessionStore.OpenOrCreateAsync(repo, ct);
-            context.Switch(repo, session);
-            return Results.Ok(ToResponse(repo, session));
+            return await ActivateRepoAsync(repo, context, sessionStore, ct);
         });
 
         group.MapPost("/clone", async (
@@ -67,7 +68,7 @@ internal static class TargetRepoEndpoints
                     "Enter the local directory where the repository should be cloned.");
             }
 
-            var destinationPath = Path.GetFullPath(request.DestinationPath.Trim());
+            var destinationPath = PathContainment.Canonicalize(request.DestinationPath.Trim());
             if (File.Exists(destinationPath))
             {
                 return BadRequest(
@@ -83,32 +84,36 @@ internal static class TargetRepoEndpoints
             }
 
             var parentDir = Path.GetDirectoryName(destinationPath);
+            var createdParentDir = false;
             if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
             {
                 Directory.CreateDirectory(parentDir);
+                createdParentDir = true;
             }
 
             var result = await gitClient.CloneAsync(request.Url.Trim(), destinationPath, ct);
             if (!result.Success)
             {
+                if (createdParentDir)
+                {
+                    TryDeleteIfEmpty(parentDir!);
+                }
+
                 var detail = string.IsNullOrWhiteSpace(result.StdErr)
                     ? "git clone exited with a non-zero status code."
                     : result.StdErr.Trim();
                 return BadRequest("Failed to clone repository.", detail);
             }
 
-            var canonicalDestination = PathContainment.Canonicalize(destinationPath);
-            var repo = TargetRepo.Discover(canonicalDestination);
+            var repo = TargetRepo.Discover(destinationPath);
             if (repo is null)
             {
                 return BadRequest(
                     "Cloned directory is not a valid git repository.",
-                    $"'{canonicalDestination}' does not contain a .git directory.");
+                    $"'{destinationPath}' does not contain a .git directory.");
             }
 
-            var session = await sessionStore.OpenOrCreateAsync(repo, ct);
-            context.Switch(repo, session);
-            return Results.Ok(ToResponse(repo, session));
+            return await ActivateRepoAsync(repo, context, sessionStore, ct);
         });
 
         group.MapGet("/files", async (string path, TargetRepoContext context, CancellationToken ct) =>
@@ -137,6 +142,32 @@ internal static class TargetRepoEndpoints
         });
 
         return app;
+    }
+
+    private static async Task<IResult> ActivateRepoAsync(
+        TargetRepo repo,
+        TargetRepoContext context,
+        SessionStore sessionStore,
+        CancellationToken ct)
+    {
+        var session = await sessionStore.OpenOrCreateAsync(repo, ct);
+        context.Switch(repo, session);
+        return Results.Ok(ToResponse(repo, session));
+    }
+
+    private static void TryDeleteIfEmpty(string directoryPath)
+    {
+        try
+        {
+            if (Directory.Exists(directoryPath) && !Directory.EnumerateFileSystemEntries(directoryPath).Any())
+            {
+                Directory.Delete(directoryPath);
+            }
+        }
+        catch (IOException)
+        {
+            // Best effort cleanup of newly created parent directory.
+        }
     }
 
     private static TargetRepoResponse ToResponse(TargetRepo repo, SessionMetadata? session) =>

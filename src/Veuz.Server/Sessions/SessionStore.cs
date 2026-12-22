@@ -47,16 +47,8 @@ public sealed class SessionStore
     public string DataRoot => _dataRoot;
 
     /// <summary>Returns the external directory reserved for <paramref name="repo"/>'s Session files.</summary>
-    public string GetSessionDirectory(TargetRepo repo)
-    {
-        var relative = Path.Combine("sessions", ComputeRepoKey(repo.RootPath));
-        if (!PathContainment.TryResolve(_dataRoot, relative, out var resolved))
-        {
-            throw new InvalidOperationException("Resolved Session directory escaped the data root.");
-        }
-
-        return resolved;
-    }
+    public string GetSessionDirectory(TargetRepo repo) =>
+        ResolveSessionPath(Path.Combine("sessions", ComputeRepoKey(repo.RootPath)));
 
     /// <summary>
     /// Loads the existing Session for <paramref name="repo"/> if present, or creates and
@@ -107,12 +99,14 @@ public sealed class SessionStore
         return Path.Combine(home, ".local", "share", "veuz-dotnet");
     }
 
-    private string GetSessionFilePath(TargetRepo repo)
+    private string GetSessionFilePath(TargetRepo repo) =>
+        ResolveSessionPath(Path.Combine("sessions", ComputeRepoKey(repo.RootPath), SessionFileName));
+
+    private string ResolveSessionPath(string relativePath)
     {
-        var relative = Path.Combine("sessions", ComputeRepoKey(repo.RootPath), SessionFileName);
-        if (!PathContainment.TryResolve(_dataRoot, relative, out var resolved))
+        if (!PathContainment.TryResolve(_dataRoot, relativePath, out var resolved))
         {
-            throw new InvalidOperationException("Resolved Session file escaped the data root.");
+            throw new InvalidOperationException("Resolved Session path escaped the data root.");
         }
 
         return resolved;

@@ -135,25 +135,51 @@ public sealed class TargetRepoSwitchApiTests : IDisposable
         RunGit(originRepo.RootPath, "commit", "--quiet", "-m", "Initial commit");
 
         var startDir = Directory.CreateDirectory(Path.Combine(_dataDir, "start-empty"));
-        var cloneDest = Path.Combine(_dataDir, "clones", "cloned-repo");
+        var cloneParent = Path.Combine(Path.GetTempPath(), "veuz-tests-clones", Guid.NewGuid().ToString("N"));
+        var cloneDest = Path.Combine(cloneParent, "cloned-repo");
 
-        await using var factory = CreateFactory(startDir.FullName);
-        using var client = factory.CreateClient();
-        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await using var factory = CreateFactory(startDir.FullName);
+            using var client = factory.CreateClient();
+            var ct = TestContext.Current.CancellationToken;
 
-        var response = await client.PostAsJsonAsync(
-            "/api/target-repo/clone",
-            new { url = originRepo.RootPath, destinationPath = cloneDest },
-            ct);
+            var response = await client.PostAsJsonAsync(
+                "/api/target-repo/clone",
+                new { url = originRepo.RootPath, destinationPath = cloneDest },
+                ct);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var cloned = await response.Content.ReadFromJsonAsync<TargetRepoBody>(ct);
-        Assert.NotNull(cloned);
-        Assert.Equal("cloned-repo", cloned.Name);
-        Assert.Equal(cloneDest, cloned.RootPath);
-        Assert.NotNull(cloned.Session);
-        Assert.True(File.Exists(Path.Combine(cloneDest, "README.md")));
-        Assert.Equal(string.Empty, GetGitStatusPorcelain(cloneDest));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var cloned = await response.Content.ReadFromJsonAsync<TargetRepoBody>(ct);
+            Assert.NotNull(cloned);
+            Assert.Equal("cloned-repo", cloned.Name);
+            Assert.Equal(cloneDest, cloned.RootPath);
+            Assert.NotNull(cloned.Session);
+            Assert.True(File.Exists(Path.Combine(cloneDest, "README.md")));
+            Assert.Equal(string.Empty, GetGitStatusPorcelain(cloneDest));
+
+            var current = await client.GetFromJsonAsync<TargetRepoBody>("/api/target-repo", ct);
+            Assert.Equal(cloneDest, current!.RootPath);
+            Assert.Equal(cloned.Session.SessionId, current.Session!.SessionId);
+
+            var sessionFiles = Directory.GetFiles(_dataDir, "session.json", SearchOption.AllDirectories);
+            Assert.Single(sessionFiles);
+            Assert.DoesNotContain(cloneDest, sessionFiles[0], StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(cloneParent))
+            {
+                try
+                {
+                    Directory.Delete(cloneParent, recursive: true);
+                }
+                catch (IOException)
+                {
+                    // Best effort cleanup.
+                }
+            }
+        }
     }
 
     [Fact]
