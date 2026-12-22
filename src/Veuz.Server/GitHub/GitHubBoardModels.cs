@@ -97,6 +97,7 @@ public sealed record GitHubBoardResponse(
     IReadOnlyList<GitHubLeadCandidate> LeadCandidates,
     GitHubKanbanColumns Columns)
 {
+    internal string? DefaultBranch { get; init; }
     internal IReadOnlyList<(int Number, string Body)> Issues { get; init; } = [];
 }
 

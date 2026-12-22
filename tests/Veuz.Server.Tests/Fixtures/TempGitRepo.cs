@@ -49,6 +49,7 @@ public sealed class TempGitRepo : IDisposable
         return fullPath;
     }
 
+    public void CreateBranch(string name) => RunGit(RootPath, "branch", name);
     public string Head => RunGitOutput(RootPath, "rev-parse", "HEAD").Trim();
     public string Branch => RunGitOutput(RootPath, "branch", "--show-current").Trim();
 

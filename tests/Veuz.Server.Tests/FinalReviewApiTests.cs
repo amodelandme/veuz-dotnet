@@ -12,18 +12,23 @@ public sealed class FinalReviewApiTests
     public async Task Review_maps_issue_tasks_to_recorded_test_results_and_real_commits()
     {
         using var repo = TempGitRepo.Create();
+        repo.WriteFile("Migrations/old.sql", "-- previous");
+        repo.CommitAll("Earlier migration (#42)");
+        repo.CreateBranch("base");
         repo.WriteFile("Migrations/001.sql", "create table users(id int);");
+        repo.CommitAll("Add schema");
+        repo.WriteFile("Login.cs", "// login");
         repo.CommitAll("""
             Add sign in (#42)
 
-            Test: #42 AC1 passed AuthTests.SignIn
+            Test: #42 passed AuthTests.SignIn | Sign in
             Review: Check timeout handling
             Risk: Deploy schema first
             """);
         var fake = new FakeCliProcessRunner(responder: call => new([call.Arguments.Last().Contains("subIssuesSummary")
             ? """{"data":{"repository":{"nameWithOwner":"acme/app","issues":{"nodes":[]}}}}"""
             : """
-              {"data":{"repository":{"nameWithOwner":"acme/app","issue":{"number":42,"title":"Login","body":"## Acceptance criteria\n- [ ] Sign in\n- [x] Sign out","subIssues":{"nodes":[]}}}}}
+              {"data":{"repository":{"nameWithOwner":"acme/app","defaultBranchRef":{"name":"base"},"issue":{"number":42,"title":"Login","body":"## Acceptance criteria\n### Login\n- [ ] Added later\n- [ ] Sign in\n- [x] Sign out","subIssues":{"nodes":[]}}}}}
               """]));
         await using var factory = new VeuzServerFactory(repo.RootPath,
             configureServices: services => services.AddSingleton<ICliProcessRunner>(fake));
@@ -31,13 +36,15 @@ public sealed class FinalReviewApiTests
         var ct = TestContext.Current.CancellationToken;
         var review = await client.GetFromJsonAsync<JsonElement>("/api/review?leadIssue=42", ct);
         var rows = review.GetProperty("criteria");
-        Assert.Equal("Sign in", rows[0].GetProperty("text").GetString());
-        var evidence = rows[0].GetProperty("tests")[0];
+        Assert.Equal("Sign in", rows[1].GetProperty("text").GetString());
+        var evidence = rows[1].GetProperty("tests")[0];
         Assert.Equal("AuthTests.SignIn", evidence.GetProperty("name").GetString());
         Assert.Equal("passed", evidence.GetProperty("status").GetString());
         Assert.Equal(review.GetProperty("head").GetString(), evidence.GetProperty("sha").GetString());
-        Assert.Empty(rows[1].GetProperty("tests").EnumerateArray());
+        Assert.Empty(rows[0].GetProperty("tests").EnumerateArray());
         Assert.Contains("Deploy schema first", review.GetProperty("risks").ToString());
+        Assert.Contains("Migrations/001.sql", review.GetProperty("risks").ToString());
+        Assert.DoesNotContain("old.sql", review.GetProperty("risks").ToString());
         Assert.Contains("Check timeout handling", review.GetProperty("findings").ToString());
         Assert.Contains("Sign out", review.GetProperty("body").GetString());
     }

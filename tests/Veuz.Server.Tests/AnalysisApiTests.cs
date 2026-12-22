@@ -6,6 +6,26 @@ namespace Veuz.Server.Tests;
 public sealed class AnalysisApiTests
 {
     [Fact]
+    public async Task Boundaries_detect_external_namespaces_on_changed_lines()
+    {
+        using var repo = TempGitRepo.Create();
+        repo.WriteFile("App.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+        repo.WriteFile("Page.cs", "namespace Ui; class Page { bool Read() => System.IO.File.Exists(null); }");
+        await using var factory = new VeuzServerFactory(repo.RootPath);
+        using var client = factory.CreateClient();
+        var rules = new[] { new { id = "IO", scope = "namespace", from = "Ui", to = "System.IO", action = "forbid" } };
+        using var response = await client.PutAsJsonAsync("/api/analysis/rules", rules, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var result = (await ReadEventsAsync(client))[^1].Data;
+        Assert.Contains(result.GetProperty("findings").EnumerateArray(),
+            f => f.GetProperty("code").GetString() == "IO" && f.GetProperty("changed").GetBoolean());
+    }
+
+    [Fact]
     public async Task Boundaries_resolve_project_references_and_namespace_aliases_on_a_clean_tree()
     {
         using var repo = TempGitRepo.Create();
@@ -42,6 +62,20 @@ public sealed class AnalysisApiTests
         Assert.All(violations, f => Assert.Equal("architecture", f.GetProperty("category").GetString()));
         Assert.Equal(["N1", "P1", "P1"], violations.Select(f => f.GetProperty("code").GetString()));
         Assert.Equal("App/App.cs:2:32", violations[0].GetProperty("sourceLocation").GetString());
+
+        using var allow = await client.PutAsJsonAsync("/api/analysis/rules", rules.Skip(2), ct);
+        allow.EnsureSuccessStatusCode();
+        var restricted = (await ReadEventsAsync(client))[^1].Data;
+        var violation = Assert.Single(restricted.GetProperty("findings").EnumerateArray());
+        Assert.Equal("N3", violation.GetProperty("code").GetString());
+
+        using var compliant = await client.PutAsJsonAsync("/api/analysis/rules", rules.Skip(2).Take(1), ct);
+        compliant.EnsureSuccessStatusCode();
+        var clean = (await ReadEventsAsync(client))[^1].Data;
+        Assert.Equal("ready", clean.GetProperty("status").GetString());
+        Assert.Empty(clean.GetProperty("findings").EnumerateArray());
+        Assert.Empty(Directory.EnumerateFiles(repo.RootPath, "boundaries.json", SearchOption.AllDirectories));
+        Assert.Single(Directory.EnumerateFiles(factory.DataDirectory, "boundaries.json", SearchOption.AllDirectories));
     }
 
     [Fact]

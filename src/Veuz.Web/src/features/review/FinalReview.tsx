@@ -75,8 +75,8 @@ export function FinalReview({ leadIssue, onSelectContext }: Props) {
             ))}
             <details>
               <summary>How to record evidence</summary>
-              <p>Add lines to the commit message, using the issue number and task position. Use passed, failed or skipped.</p>
-              <code>Test: #{review.number} AC1 passed LoginTests.SignIn</code>
+              <p>Add lines to the commit message, using the issue number and exact task text. Use passed, failed or skipped.</p>
+              <code>Test: #{review.number} passed LoginTests.SignIn | Sign in</code>
               <p>Include Risk: or Review: lines in commits referencing the issue to add notes.</p>
             </details>
             <aside>

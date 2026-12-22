@@ -1938,3 +1938,4 @@ body {
   .review-grid { grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .review-grid > .panel { overflow: visible; }
 }
+.boundary-scope { margin-bottom: var(--space-3); }

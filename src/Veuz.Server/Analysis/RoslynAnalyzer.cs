@@ -60,7 +60,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         foreach (var project in workspace.CurrentSolution.Projects)
         {
             if (project.FilePath is null || !projects.Contains(project.FilePath)) continue;
-            if (rules.Length > 0) await BoundaryChecks.InspectAsync(project, repo, rules, findings, ct);
+            if (rules.Length > 0) await BoundaryChecks.InspectAsync(project, repo, rules, diff, findings, ct);
             var changed = project.Documents.Where(d => d.FilePath is { } path
                 && diff.HasChanges(repo.ToRelativePath(path))).ToArray();
             if (changed.Length == 0) continue;

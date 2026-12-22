@@ -6,12 +6,13 @@ namespace Veuz.Server.Analysis;
 
 internal static class BoundaryChecks
 {
-    public static async Task InspectAsync(Project project, TargetRepo repo, BoundaryRule[] rules,
+    public static async Task InspectAsync(Project project, TargetRepo repo, BoundaryRule[] rules, AnalysisDiff diff,
         HashSet<Finding> findings, CancellationToken ct)
     {
         foreach (var document in project.Documents)
         {
             if (document.FilePath is null || !repo.TryResolvePath(document.FilePath, out var path)) continue;
+            var file = repo.ToRelativePath(path);
             var root = await document.GetSyntaxRootAsync(ct);
             var model = await document.GetSemanticModelAsync(ct);
             if (root is null || model is null) continue;
@@ -20,13 +21,12 @@ internal static class BoundaryChecks
                 ct.ThrowIfCancellationRequested();
                 var symbol = model.GetSymbolInfo(name, ct).Symbol;
                 if (symbol is not (INamedTypeSymbol or IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol)
-                    || symbol is IErrorTypeSymbol || symbol.ContainingAssembly is not { } assembly
-                    || project.Solution.GetProject(assembly, ct) is not { } target) continue;
+                    || symbol is IErrorTypeSymbol || symbol.ContainingAssembly is not { } assembly) continue;
 
                 var owner = model.GetEnclosingSymbol(name.SpanStart, ct);
                 var sourceNamespace = owner as INamespaceSymbol ?? owner?.ContainingNamespace;
                 var position = name.GetLocation().GetLineSpan().StartLinePosition;
-                if (project.Id != target.Id)
+                if (project.Solution.GetProject(assembly, ct) is { } target && project.Id != target.Id)
                     Check("project", project.Name, target.Name);
                 if (sourceNamespace is { IsGlobalNamespace: false } && symbol.ContainingNamespace is { IsGlobalNamespace: false } ns)
                     Check("namespace", sourceNamespace.ToDisplayString(), ns.ToDisplayString());
@@ -43,7 +43,7 @@ internal static class BoundaryChecks
                         foreach (var rule in forbidden.Length > 0 ? forbidden : allowed)
                             findings.Add(new(rule.Id, FindingSeverity.Error, FindingCategory.Architecture,
                                 $"{scope} {from} must not depend on {to} ({symbol.Name}).",
-                                $"{repo.ToRelativePath(path)}:{position.Line + 1}:{position.Character + 1}"));
+                                $"{file}:{position.Line + 1}:{position.Character + 1}", diff.Includes(file, position.Line + 1)));
                     }
                 }
             }

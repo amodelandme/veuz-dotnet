@@ -15,7 +15,7 @@ internal static class PullRequests
         GitClient git, ICliProcessRunner runner, CancellationToken ct)
     {
         var snapshot = context.GetSnapshot();
-        if (snapshot.Repo is not { } repo) return Results.NotFound();
+        if (snapshot.Repo is not { } repo) return Results.Problem("No Target Repo is open.", statusCode: 404);
         if (string.IsNullOrWhiteSpace(draft.Body) || string.IsNullOrWhiteSpace(draft.Title)
             || draft.Title.Any(char.IsControl) || string.IsNullOrWhiteSpace(draft.Branch))
             return Results.Problem("A branch, title and Markdown body are required.", statusCode: 400);
@@ -23,7 +23,7 @@ internal static class PullRequests
         try
         {
             if (snapshot.Session?.SessionId != draft.SessionId
-                || (await git.ReviewOutputAsync(repo, ["branch", "--show-current"], ct)).Trim() != draft.Branch
+                || await git.BranchAsync(repo, ct) != draft.Branch
                 || (await git.ReviewOutputAsync(repo, ["rev-parse", "HEAD"], ct)).Trim() != draft.Head)
                 return Results.Problem("The checkout changed. Refresh Final Review.", statusCode: 409);
 
@@ -50,11 +50,14 @@ internal static class PullRequests
             var output = await Gh(args, draft.Body);
             if (!Uri.TryCreate(output, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
                 return Results.Problem("Check GitHub. The command succeeded but returned no PR link.", statusCode: 502);
-            return Results.Ok(new { url, status = matches.Length == 0 ? "created" : "updated" });
+            return matches.Length == 0
+                ? Results.Created(url, new { url, status = "created" })
+                : Results.Ok(new { url, status = "updated" });
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or JsonException)
         {
-            return Results.Problem(ex.Message, title: "Unable to publish PR.", statusCode: 502);
+            return Results.Problem("Check GitHub CLI authentication, branch and repository permissions.",
+                title: "Unable to publish PR.", statusCode: 502);
         }
 
         async Task<string> Gh(IReadOnlyList<string> arguments, string? input = null)

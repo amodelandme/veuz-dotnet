@@ -56,6 +56,7 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
         query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
           repository(owner:$owner, name:$name) {
             nameWithOwner
+            defaultBranchRef { name }
             issue(number:$number) {
               number
               title
@@ -127,6 +128,7 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
 
         var subIssues = new List<ParsedSubIssue>();
         ParsedLeadIssue? leadIssue = null;
+        string? defaultBranch = null;
         string? cursor = null;
 
         for (var page = 0; page < MaxSubIssuePages; page++)
@@ -164,6 +166,8 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
                     $"Issue #{selectedLeadNumber.Value} does not exist in {repoName}."));
             }
 
+            if (repoLookup.Element.TryGetProperty("defaultBranchRef", out var branch) && branch.ValueKind == JsonValueKind.Object)
+                defaultBranch = GetOptionalString(branch, "name");
             leadIssue ??= ParseLeadIssue(issueElement);
             var (pageNodes, hasNextPage, endCursor) = ParseSubIssuesPage(issueElement);
             subIssues.AddRange(pageNodes);
@@ -176,7 +180,8 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
             cursor = endCursor;
         }
 
-        return GitHubBoardResult.Success(GitHubBoardBuilder.Build(repoName, leadIssue!, leadCandidates, subIssues));
+        return GitHubBoardResult.Success(GitHubBoardBuilder.Build(repoName, leadIssue!, leadCandidates, subIssues)
+            with { DefaultBranch = defaultBranch });
     }
 
     private async Task<LeadDiscoveryResult> DiscoverLeadCandidatesAsync(TargetRepo repo, CancellationToken ct)

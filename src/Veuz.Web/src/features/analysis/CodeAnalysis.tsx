@@ -14,6 +14,7 @@ interface Finding {
   category: 'compiler' | 'analyzer' | 'unused' | 'architecture';
   message: string;
   sourceLocation: string;
+  changed?: boolean;
 }
 
 interface Update {
@@ -50,10 +51,11 @@ function useAnalysis(revision: number) {
 export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
   const [revision, setRevision] = useState(0);
   const update = useAnalysis(revision);
+  const [includeUnchanged, setIncludeUnchanged] = useState(false);
   const [severity, setSeverity] = useState('');
   const [category, setCategory] = useState('');
   const visible = (update.findings ?? []).filter(
-    (item) => (!severity || item.severity === severity) && (!category || item.category === category),
+    (item) => (includeUnchanged || item.changed !== false) && (!severity || item.severity === severity) && (!category || item.category === category),
   );
 
   return (
@@ -70,6 +72,10 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
       {update.status === 'ready' && (
         <>
           <BoundaryRules rules={update.rules ?? []} refresh={() => setRevision((value) => value + 1)} />
+          {!!update.rules?.length && <label className="boundary-scope">
+            <input type="checkbox" checked={includeUnchanged} onChange={(event) => setIncludeUnchanged(event.target.checked)} />
+            Include violations outside changed lines
+          </label>}
           <div className="analysis-filters">
             <label>Severity
               <select value={severity} onChange={(event) => setSeverity(event.target.value)}>

@@ -14,7 +14,7 @@ internal static partial class GitHubMarkdownSummary
     [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+(?<text>.+)$")]
     private static partial Regex TaskCheckboxRegex();
 
-    [GeneratedRegex(@"^\s*#{1,6}\s+(?<heading>.+?)\s*#*\s*$")]
+    [GeneratedRegex(@"^\s*(?<level>#{1,6})\s+(?<heading>.+?)\s*#*\s*$")]
     private static partial Regex HeadingRegex();
 
     [GeneratedRegex(@"\[(?<text>[^\]]+)\]\([^)]+\)")]
@@ -31,7 +31,12 @@ internal static partial class GitHubMarkdownSummary
         var lines = EnumerateUnfencedLines(markdown).ToArray();
         var heading = Array.FindIndex(lines, line => HeadingRegex().Match(line).Groups["heading"].Value
             .Equals("Acceptance criteria", StringComparison.OrdinalIgnoreCase));
-        var section = heading < 0 ? lines : lines.Skip(heading + 1).TakeWhile(line => !HeadingRegex().IsMatch(line));
+        var level = heading < 0 ? 0 : HeadingRegex().Match(lines[heading]).Groups["level"].Length;
+        var section = lines.Skip(heading + 1).TakeWhile(line =>
+        {
+            var next = HeadingRegex().Match(line);
+            return !next.Success || next.Groups["level"].Length > level;
+        });
         foreach (var line in section)
         {
             var task = TaskCheckboxRegex().Match(line);

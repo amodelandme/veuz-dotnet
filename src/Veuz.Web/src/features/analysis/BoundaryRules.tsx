@@ -32,7 +32,7 @@ export function BoundaryRules({ rules, refresh }: { rules: Rule[]; refresh: () =
     <details className="boundary-rules">
       <summary>Boundary rules ({rules.length})</summary>
       <p>Use project names or namespace prefixes. Allow lists restrict each source to the listed targets.
-        Forbids take priority. Checks cover the entire solution.</p>
+        Forbids take priority. Select “Include violations outside changed lines” for the entire solution.</p>
       {rules.map((rule) => (
         <div key={rule.id}>
           <strong>{rule.id}</strong> · {rule.scope} · {rule.action} {rule.from} → {rule.to}
