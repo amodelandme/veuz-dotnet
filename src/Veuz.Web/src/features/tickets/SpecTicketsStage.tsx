@@ -10,6 +10,8 @@ import {
 } from './ticketsApi';
 
 interface SpecTicketsStageProps {
+  initialLead?: number | null;
+  onLeadChange?: (number: number) => void;
   repoKey: string;
   selectedContext: AgentContextReference | null;
   onSelectContext: (context: AgentContextReference | null) => void;
@@ -21,12 +23,14 @@ interface SpecTicketsStageProps {
  * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
  */
 export function SpecTicketsStage({
+  initialLead = null,
+  onLeadChange,
   repoKey,
   selectedContext,
   onSelectContext,
 }: SpecTicketsStageProps) {
   const leadSelectId = useId();
-  const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(null);
+  const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(initialLead);
   const [refreshCounter, setRefreshCounter] = useState(0);
   const [board, setBoard] = useState<GitHubBoardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +45,7 @@ export function SpecTicketsStage({
       .then((data) => {
         if (!controller.signal.aborted) {
           setBoard(data);
+          if (data.leadIssue) onLeadChange?.(data.leadIssue.number);
           setLoading(false);
         }
       })
@@ -55,7 +60,7 @@ export function SpecTicketsStage({
     return () => {
       controller.abort();
     };
-  }, [repoKey, selectedLeadNumber, refreshCounter]);
+  }, [repoKey, selectedLeadNumber, refreshCounter, onLeadChange]);
 
   const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
 

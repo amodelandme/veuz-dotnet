@@ -11,7 +11,7 @@ internal static partial class GitHubMarkdownSummary
 {
     private const int DefaultMaxExcerptLength = 220;
 
-    [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+.+$")]
+    [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+(?<text>.+)$")]
     private static partial Regex TaskCheckboxRegex();
 
     [GeneratedRegex(@"^\s*#{1,6}\s+(?<heading>.+?)\s*#*\s*$")]
@@ -25,6 +25,19 @@ internal static partial class GitHubMarkdownSummary
 
     [GeneratedRegex(@"\*{1,2}([^*]+)\*{1,2}|_{1,2}([^_]+)_{1,2}")]
     private static partial Regex EmphasisRegex();
+
+    internal static IEnumerable<string> Criteria(string markdown)
+    {
+        var lines = EnumerateUnfencedLines(markdown).ToArray();
+        var heading = Array.FindIndex(lines, line => HeadingRegex().Match(line).Groups["heading"].Value
+            .Equals("Acceptance criteria", StringComparison.OrdinalIgnoreCase));
+        var section = heading < 0 ? lines : lines.Skip(heading + 1).TakeWhile(line => !HeadingRegex().IsMatch(line));
+        foreach (var line in section)
+        {
+            var task = TaskCheckboxRegex().Match(line);
+            if (task.Success) yield return task.Groups["text"].Value.Trim();
+        }
+    }
 
     public static GitHubAcceptanceCriteriaSummary CountAcceptanceCriteria(string? markdown)
     {

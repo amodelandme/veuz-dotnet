@@ -49,6 +49,9 @@ public sealed class TempGitRepo : IDisposable
         return fullPath;
     }
 
+    public string Head => RunGitOutput(RootPath, "rev-parse", "HEAD").Trim();
+    public string Branch => RunGitOutput(RootPath, "branch", "--show-current").Trim();
+
     public string GetStatusPorcelain() => RunGitOutput(RootPath, "status", "--porcelain");
 
     public void CommitAll(string message)

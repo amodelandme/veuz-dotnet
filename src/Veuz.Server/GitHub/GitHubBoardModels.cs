@@ -95,7 +95,10 @@ public sealed record GitHubBoardResponse(
     string Repository,
     GitHubLeadIssueSummary? LeadIssue,
     IReadOnlyList<GitHubLeadCandidate> LeadCandidates,
-    GitHubKanbanColumns Columns);
+    GitHubKanbanColumns Columns)
+{
+    internal IReadOnlyList<(int Number, string Body)> Issues { get; init; } = [];
+}
 
 /// <summary>Structured failure classification when invoking <c>gh</c> against a Target Repo.</summary>
 public enum GitHubCliErrorKind

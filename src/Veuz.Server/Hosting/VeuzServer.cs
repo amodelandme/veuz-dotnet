@@ -112,6 +112,8 @@ internal static class VeuzServer
         app.MapDocCommentEndpoints();
         app.MapAgentRunnerEndpoints();
         app.MapGitHubEndpoints();
+        app.MapGet("/api/review", FinalReview.LoadAsync);
+        app.MapPost("/api/review/pr", PullRequests.PublishAsync);
 
         // Keep unknown API paths returning 404 instead of falling through to index.html.
         app.MapFallback("/api/{**rest}", () => Results.NotFound());

@@ -74,6 +74,12 @@ public sealed class GitClient
         return result.Success ? result.StdOut : throw new IOException(result.StdErr);
     }
 
+    internal async Task<string> ReviewOutputAsync(TargetRepo repo, string[] args, CancellationToken ct)
+    {
+        var result = await RunAsync(args, repo.RootPath, ct);
+        return result.Success ? result.StdOut : throw new IOException(result.StdErr);
+    }
+
     private static async Task<string[]> ReadPathsAsync(string root, string[] args, CancellationToken ct)
     {
         var result = await RunAsync(args, root, ct);

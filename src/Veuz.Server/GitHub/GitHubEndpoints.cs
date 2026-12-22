@@ -42,7 +42,7 @@ internal static class GitHubEndpoints
         return app;
     }
 
-    private static IResult MapGitHubError(GitHubCliError error)
+    internal static IResult MapGitHubError(GitHubCliError error)
     {
         var statusCode = error.Kind switch
         {
