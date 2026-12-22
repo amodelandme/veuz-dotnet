@@ -9,6 +9,7 @@ namespace Veuz.Server.TargetRepos;
 public sealed record TargetRepo
 {
     private TargetRepo(string rootPath) => RootPath = rootPath;
+    internal Guid OpenId { get; } = Guid.NewGuid();
 
     /// <summary>Canonical absolute path of the repository root (the directory holding <c>.git</c>).</summary>
     public string RootPath { get; }

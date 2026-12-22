@@ -83,12 +83,13 @@ public sealed record AgentRunnerEvent(
 public sealed record BundledSkill(string Id, string Instructions);
 
 /// <summary>
-/// Server-configured stdio MCP server definition injected into the active Agent Runner at runtime
+/// Server-configured MCP server definition injected into the active Agent Runner at runtime
 /// (ADR-0005, ADR-0007).
 /// </summary>
 public sealed record McpServerConfig
 {
     public string Name { get; init; } = string.Empty;
+    internal string? HttpUrl { get; init; }
     public string Command { get; init; } = string.Empty;
     public IReadOnlyList<string> Args { get; init; } = [];
     public IReadOnlyDictionary<string, string> Env { get; init; } = new Dictionary<string, string>();

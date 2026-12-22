@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.Build.Locator;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,7 +11,7 @@ using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : ICodeAnalyzer
+internal sealed partial class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : ICodeAnalyzer
 {
     // Register before any method referencing MSBuild types is JIT compiled.
     private static readonly Lazy<bool> Sdk = new(() =>
@@ -19,47 +20,27 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         return true;
     });
 
-    public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
+    internal static async Task<HashSet<string>> ProjectsAsync(TargetRepo repo, GitClient git, CancellationToken ct)
     {
-        var diff = new AnalysisDiff(repo, git);
         var files = await git.ListFilesAsync(repo.RootPath, "*.csproj", includeTracked: true, ct);
         var projects = new HashSet<string>();
         foreach (var file in files)
         {
             if (repo.TryResolvePath(file, out var path) && File.Exists(path)) projects.Add(path);
         }
-        if (projects.Count == 0) return null;
-
-        await ProjectInputs.ValidateAsync(repo, projects, runner, ct);
-        _ = Sdk.Value;
-        await diff.LoadAsync(ct);
-        return await InspectAsync(repo, projects, diff, ct);
+        return projects;
     }
 
-    private static async Task<Finding[]> InspectAsync(
-        TargetRepo repo, HashSet<string> projects, AnalysisDiff diff, CancellationToken ct)
+    public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
     {
-        using var workspace = MSBuildWorkspace.Create();
-        foreach (var path in projects)
-        {
-            if (!workspace.CurrentSolution.Projects.Any(p => p.FilePath == path))
-                await workspace.OpenProjectAsync(path, cancellationToken: ct);
-        }
+        var diff = new AnalysisDiff(repo, git);
+        var projects = await ProjectsAsync(repo, git, ct);
+        if (projects.Count == 0) return null;
 
-        var failure = workspace.Diagnostics.FirstOrDefault(d => d.Kind == WorkspaceDiagnosticKind.Failure);
-        if (failure is not null) throw new InvalidOperationException(failure.Message);
-
-        foreach (var loaded in workspace.CurrentSolution.Projects)
-        {
-            if (loaded.FilePath is null || !repo.TryResolvePath(loaded.FilePath, out _)
-                || loaded.Documents.Any(d => d.FilePath is null || !repo.TryResolvePath(d.FilePath, out _)))
-                throw new InvalidDataException("Workspace includes files outside the Target Repo.");
-        }
-
+        await diff.LoadAsync(ct);
         var findings = new HashSet<Finding>();
-        foreach (var project in workspace.CurrentSolution.Projects)
+        await foreach (var project in OpenProjectsAsync(repo, projects, ct))
         {
-            if (project.FilePath is null || !projects.Contains(project.FilePath)) continue;
             var changed = project.Documents.Where(d => d.FilePath is { } path
                 && diff.HasChanges(repo.ToRelativePath(path))).ToArray();
             if (changed.Length == 0) continue;
@@ -112,6 +93,39 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
             var file = repo.ToRelativePath(path);
             var line = span.StartLinePosition.Line + 1;
             return diff.Includes(file, line) ? $"{file}:{line}:{span.StartLinePosition.Character + 1}" : null;
+        }
+    }
+
+    private IAsyncEnumerable<Project> OpenProjectsAsync(TargetRepo repo, HashSet<string> projects, CancellationToken ct)
+    {
+        _ = Sdk.Value;
+        return LoadProjectsAsync(repo, projects, ct);
+    }
+
+    private async IAsyncEnumerable<Project> LoadProjectsAsync(
+        TargetRepo repo, HashSet<string> projects, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await ProjectInputs.ValidateAsync(repo, projects, runner, ct);
+        using var workspace = MSBuildWorkspace.Create();
+        foreach (var path in projects)
+        {
+            if (!workspace.CurrentSolution.Projects.Any(p => p.FilePath == path))
+                await workspace.OpenProjectAsync(path, cancellationToken: ct);
+        }
+
+        var failure = workspace.Diagnostics.FirstOrDefault(d => d.Kind == WorkspaceDiagnosticKind.Failure);
+        if (failure is not null) throw new InvalidOperationException(failure.Message);
+
+        foreach (var loaded in workspace.CurrentSolution.Projects)
+        {
+            if (loaded.FilePath is null || !repo.TryResolvePath(loaded.FilePath, out _)
+                || loaded.Documents.Any(d => d.FilePath is null || !repo.TryResolvePath(d.FilePath, out _)))
+                throw new InvalidDataException("Workspace includes files outside the Target Repo.");
+        }
+
+        foreach (var project in workspace.CurrentSolution.Projects)
+        {
+            if (project.FilePath is not null && projects.Contains(project.FilePath)) yield return project;
         }
     }
 }
