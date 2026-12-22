@@ -56,7 +56,32 @@ public sealed class GitClient
         return true;
     }
 
-    internal static async Task<GitCommandResult> RunAsync(
+    internal Task<string[]> ListFilesAsync(string root, string pattern, bool includeTracked, CancellationToken ct)
+    {
+        string[] args = includeTracked
+            ? ["ls-files", "-z", "--others", "--cached", "--exclude-standard", "--", pattern]
+            : ["ls-files", "-z", "--others", "--exclude-standard", "--", pattern];
+        return ReadPathsAsync(root, args, ct);
+    }
+
+    internal Task<string[]> ChangedFilesAsync(string root, string pattern, CancellationToken ct) =>
+        ReadPathsAsync(root, ["diff", "--no-renames", "--name-only", "-z", "HEAD", "--", pattern], ct);
+
+    internal async Task<string> ZeroContextDiffAsync(string root, string path, CancellationToken ct)
+    {
+        var result = await RunAsync(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+            "--no-color", "--no-renames", "--inter-hunk-context=0", "-U0", "HEAD", "--", path], root, ct);
+        return result.Success ? result.StdOut : throw new IOException(result.StdErr);
+    }
+
+    private static async Task<string[]> ReadPathsAsync(string root, string[] args, CancellationToken ct)
+    {
+        var result = await RunAsync(args, root, ct);
+        if (!result.Success) throw new IOException(result.StdErr);
+        return result.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private static async Task<GitCommandResult> RunAsync(
         IReadOnlyList<string> arguments,
         string? workingDirectory,
         CancellationToken ct)

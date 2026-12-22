@@ -5,11 +5,12 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.MSBuild;
+using Veuz.Server.Cli;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed class RoslynAnalyzer(GitClient git) : ICodeAnalyzer
+internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : ICodeAnalyzer
 {
     // Register before any method referencing MSBuild types is JIT compiled.
     private static readonly Lazy<bool> Sdk = new(() =>
@@ -21,8 +22,7 @@ internal sealed class RoslynAnalyzer(GitClient git) : ICodeAnalyzer
     public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
     {
         var diff = new AnalysisDiff(repo, git);
-        var files = await diff.FilesAsync(ct, "ls-files", "-z", "--cached", "--others",
-            "--exclude-standard", "--", "*.csproj");
+        var files = await git.ListFilesAsync(repo.RootPath, "*.csproj", includeTracked: true, ct);
         var projects = new HashSet<string>();
         foreach (var file in files)
         {
@@ -30,6 +30,7 @@ internal sealed class RoslynAnalyzer(GitClient git) : ICodeAnalyzer
         }
         if (projects.Count == 0) return null;
 
+        await ProjectInputs.ValidateAsync(repo, projects, runner, ct);
         _ = Sdk.Value;
         await diff.LoadAsync(ct);
         return await InspectAsync(repo, projects, diff, ct);
@@ -45,10 +46,23 @@ internal sealed class RoslynAnalyzer(GitClient git) : ICodeAnalyzer
                 await workspace.OpenProjectAsync(path, cancellationToken: ct);
         }
 
+        var failure = workspace.Diagnostics.FirstOrDefault(d => d.Kind == WorkspaceDiagnosticKind.Failure);
+        if (failure is not null) throw new InvalidOperationException(failure.Message);
+
+        foreach (var loaded in workspace.CurrentSolution.Projects)
+        {
+            if (loaded.FilePath is null || !repo.TryResolvePath(loaded.FilePath, out _)
+                || loaded.Documents.Any(d => d.FilePath is null || !repo.TryResolvePath(d.FilePath, out _)))
+                throw new InvalidDataException("Workspace includes files outside the Target Repo.");
+        }
+
         var findings = new HashSet<Finding>();
         foreach (var project in workspace.CurrentSolution.Projects)
         {
             if (project.FilePath is null || !projects.Contains(project.FilePath)) continue;
+            var changed = project.Documents.Where(d => d.FilePath is { } path
+                && diff.HasChanges(repo.ToRelativePath(path))).ToArray();
+            if (changed.Length == 0) continue;
             var compilation = await project.GetCompilationAsync(ct)
                 ?? throw new InvalidOperationException("Could not compile project.");
             var analyzers = project.AnalyzerReferences.SelectMany(r => r.GetAnalyzers(project.Language)).ToImmutableArray();
@@ -61,17 +75,17 @@ internal sealed class RoslynAnalyzer(GitClient git) : ICodeAnalyzer
                     || LocationOf(diagnostic.Location) is not { } location) continue;
                 var category = diagnostic.Id switch
                 {
-                    "CS0168" or "CS0219" or "CS0169" or "CS0414" or "CS8321" or "IDE0051" or "CA1811" => "unused",
-                    _ => diagnostic.Descriptor.CustomTags.Contains(WellKnownDiagnosticTags.Compiler) ? "compiler" : "analyzer",
+                    "CS0168" or "CS0219" or "CS0169" or "CS0414" or "CS8321" or "IDE0051" or "CA1811" => FindingCategory.Unused,
+                    _ => diagnostic.Descriptor.CustomTags.Contains(WellKnownDiagnosticTags.Compiler)
+                        ? FindingCategory.Compiler : FindingCategory.Analyzer,
                 };
-                findings.Add(new(diagnostic.Id, diagnostic.Severity == DiagnosticSeverity.Error ? "error" : "warning",
+                findings.Add(new(diagnostic.Id, diagnostic.Severity == DiagnosticSeverity.Error
+                    ? FindingSeverity.Error : FindingSeverity.Warning,
                     category, diagnostic.GetMessage(), location));
             }
 
-            foreach (var document in project.Documents)
+            foreach (var document in changed)
             {
-                if (document.FilePath is null || !repo.TryResolvePath(document.FilePath, out var path)
-                    || !diff.HasChanges(repo.ToRelativePath(path))) continue;
                 var root = await document.GetSyntaxRootAsync(ct);
                 if (root is null) continue;
                 var model = compilation.GetSemanticModel(root.SyntaxTree);
@@ -84,7 +98,7 @@ internal sealed class RoslynAnalyzer(GitClient git) : ICodeAnalyzer
 
                     var references = await SymbolFinder.FindReferencesAsync(symbol, project.Solution, ct);
                     if (!references.Any(r => r.Locations.Any()))
-                        findings.Add(new("VEUZ001", "warning", "unused", $"Private method '{symbol.Name}' is unused.", location));
+                        findings.Add(new("VEUZ001", FindingSeverity.Warning, FindingCategory.Unused, $"Private method '{symbol.Name}' is unused.", location));
                 }
             }
         }

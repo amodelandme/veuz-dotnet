@@ -48,9 +48,9 @@ it('shows loading until the analyzer reports N/A', async () => {
 it('filters the diff and attaches diagnostics and unused symbols to the prompt bar', async () => {
   const { user, emit } = await openStage();
   emit('ready', [
-    { code: 'CS0029', severity: 'error', category: 'compiler', message: 'Cannot convert', sourceLocation: 'A.cs:2:30' },
-    { code: 'VEUZ001', severity: 'warning', category: 'unused', message: 'Unused method', sourceLocation: 'B.cs:1:9' },
-    { code: 'CA1822', severity: 'warning', category: 'analyzer', message: 'Make static', sourceLocation: 'A.cs:4:8' },
+    { id: 'finding-0', code: 'CS0029', severity: 'error', category: 'compiler', message: 'Cannot convert', sourceLocation: 'A.cs:2:30' },
+    { id: 'finding-1', code: 'VEUZ001', severity: 'warning', category: 'unused', message: 'Unused method', sourceLocation: 'B.cs:1:9' },
+    { id: 'finding-2', code: 'CA1822', severity: 'warning', category: 'analyzer', message: 'Make static', sourceLocation: 'A.cs:4:8' },
   ]);
   await user.click(screen.getByRole('button', { name: /CS0029.*Cannot convert.*A.cs:2:30/ }));
   expect(screen.getByRole('button', { name: /remove context CS0029/i })).toBeVisible();

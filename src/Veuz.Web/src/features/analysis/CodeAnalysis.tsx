@@ -7,6 +7,7 @@ interface Props {
 }
 
 interface Finding {
+  id: string;
   code: string;
   severity: 'error' | 'warning';
   category: 'compiler' | 'analyzer' | 'unused';
@@ -19,17 +20,11 @@ interface Update {
   status: 'loading' | 'ready' | 'notApplicable' | 'error';
 }
 
-export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
+function useAnalysis(revision: number) {
   const [update, setUpdate] = useState<Update>({ status: 'loading' });
 
-  const [revision, setRevision] = useState(0);
-  const [severity, setSeverity] = useState('');
-  const [category, setCategory] = useState('');
-  const visible = (update.findings ?? []).filter(
-    (item) => (!severity || item.severity === severity) && (!category || item.category === category),
-  );
-
   useEffect(() => {
+    setUpdate({ status: 'loading' });
     if (typeof EventSource === 'undefined') {
       setUpdate({ status: 'error' });
       return;
@@ -47,14 +42,25 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
     return () => source.close();
   }, [revision]);
 
+  return update;
+}
+
+export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
+  const [revision, setRevision] = useState(0);
+  const update = useAnalysis(revision);
+  const [severity, setSeverity] = useState('');
+  const [category, setCategory] = useState('');
+  const visible = (update.findings ?? []).filter(
+    (item) => (!severity || item.severity === severity) && (!category || item.category === category),
+  );
+
   return (
     <section className="panel analysis" aria-label="Diagnostics">
       <div className="analysis-header">
         <h2>Diagnostics {update.status === 'ready' && <span>{visible.length}</span>}</h2>
-        <button type="button" className="button" disabled={update.status === 'loading'} onClick={() => {
-          setUpdate({ status: 'loading' });
-          setRevision((value) => value + 1);
-        }}>Refresh</button>
+        <button type="button" className="button" disabled={update.status === 'loading'} onClick={() => setRevision((value) => value + 1)}>
+          Refresh
+        </button>
       </div>
       {update.status === 'loading' && <p role="status">Loading code analysis…</p>}
       {update.status === 'notApplicable' && <p role="status">N/A · No Code Analyzer supports this repository.</p>}
@@ -81,8 +87,7 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
           {!visible.length && <p role="status">{update.findings?.length
             ? 'No findings match these filters.' : 'No findings on changed lines.'}</p>}
           <div className="analysis-list">
-            {visible.map(({ code, message, severity, category, sourceLocation }) => {
-              const id = code + '@' + sourceLocation + ':' + message.replace(/\p{Cc}/gu, ' ');
+            {visible.map(({ id, code, message, severity, category, sourceLocation }) => {
               return (
                 <button key={id} type="button" className="analysis-item"
                   aria-pressed={selectedContext?.kind === 'diagnostic' && selectedContext.id === id}

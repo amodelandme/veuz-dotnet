@@ -3,9 +3,6 @@ using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed record Finding(string Code, string Severity, string Category, string Message, string SourceLocation);
-internal sealed record AnalysisUpdate(string Status, IReadOnlyList<Finding> Findings);
-
 internal interface ICodeAnalyzer
 {
     // Null means this analyzer does not support the Target Repo.
@@ -15,6 +12,7 @@ internal interface ICodeAnalyzer
 internal sealed class CodeAnalysis(IEnumerable<ICodeAnalyzer> analyzers, ILogger<CodeAnalysis> logger) : IDisposable
 {
     private readonly Lock _gate = new();
+    private bool _observed;
     private TargetRepo? _repo;
     private CancellationTokenSource? _stop;
     private Task<AnalysisUpdate>? _current;
@@ -24,6 +22,7 @@ internal sealed class CodeAnalysis(IEnumerable<ICodeAnalyzer> analyzers, ILogger
         lock (_gate)
         {
             Stop();
+            _observed = false;
             _repo = repo;
             _stop = new();
             var ct = _stop.Token;
@@ -36,11 +35,14 @@ internal sealed class CodeAnalysis(IEnumerable<ICodeAnalyzer> analyzers, ILogger
         Task<AnalysisUpdate>? job;
         lock (_gate)
         {
-            if (_current is { IsCompleted: true } && _repo is { } repo) Start(repo);
+            // First entry consumes the background scan. Later visits and Refresh
+            // request a new snapshot, sharing any work already in progress.
+            if (_observed && _current is { IsCompleted: true } && _repo is { } repo) Start(repo);
+            _observed = true;
             job = _current;
         }
         if (job is null) yield break;
-        yield return new("loading", []);
+        yield return new(AnalysisStatus.Loading, []);
         AnalysisUpdate result;
         try
         {
@@ -60,14 +62,14 @@ internal sealed class CodeAnalysis(IEnumerable<ICodeAnalyzer> analyzers, ILogger
             foreach (var analyzer in analyzers)
             {
                 if (await analyzer.AnalyzeAsync(repo, ct) is { } findings)
-                    return new("ready", findings);
+                    return new(AnalysisStatus.Ready, findings);
             }
-            return new("notApplicable", []);
+            return new(AnalysisStatus.NotApplicable, []);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Code analysis failed");
-            return new("error", []);
+            return new(AnalysisStatus.Error, []);
         }
     }
 
