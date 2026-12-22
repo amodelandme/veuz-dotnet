@@ -9,6 +9,7 @@ import {
   type StreamingTurn,
 } from '../session';
 import { formatQueuedSummary } from '../session/SessionTranscriptPanel';
+import { SpecTicketsStage } from '../tickets';
 import type { Stage } from './stages';
 
 interface StageViewProps {
@@ -30,7 +31,7 @@ interface StageViewProps {
   onStopTurn: () => void;
 }
 
-/** Renders the active Stage view; Stage 1 hosts the grilling transcript and ADR/GLOSSARY viewer. */
+/** Renders the active Stage view; Stage 1 hosts grilling/docs and Stage 2 hosts GitHub Issues Kanban. */
 export function StageView({
   stage,
   repoKey,
@@ -41,6 +42,8 @@ export function StageView({
   streamingTurn,
   docRefreshToken,
   commentsRefreshToken,
+  selectedContext,
+  onSelectContext,
   onSendPrompt,
   onRefreshSession,
   onToggleTurnStatus,
@@ -142,6 +145,24 @@ export function StageView({
             flushDirtyRef={flushDirtyRef}
           />
         </div>
+      </section>
+    );
+  }
+
+  if (stage.id === 'spec-and-tickets' && repoKey) {
+    return (
+      <section className="stage-view stage-view--stage2" aria-labelledby={`stage-${stage.id}-title`}>
+        <div className="stage-view__header">
+          <h1 id={`stage-${stage.id}-title`} className="stage-view__title">
+            {stage.label}
+          </h1>
+          <p className="stage-view__summary stage-view__summary--compact">{stage.summary}</p>
+        </div>
+        <SpecTicketsStage
+          repoKey={repoKey}
+          selectedContext={selectedContext}
+          onSelectContext={onSelectContext}
+        />
       </section>
     );
   }

@@ -3,12 +3,19 @@ using Veuz.Server.AgentRunners;
 
 namespace Veuz.Server.Tests.Fixtures;
 
+internal sealed record FakeCliResponse(
+    IReadOnlyList<string> StdoutLines,
+    string Stderr = "",
+    int ExitCode = 0,
+    Exception? StartException = null);
+
 internal sealed class FakeCliProcessRunner(
     IReadOnlyList<string>? stdoutLines = null,
     string stderr = "",
     int exitCode = 0,
     Action<CliProcessInvocation>? onStart = null,
-    Func<CancellationToken, IAsyncEnumerable<string>>? lineStreamFactory = null) : ICliProcessRunner
+    Func<CancellationToken, IAsyncEnumerable<string>>? lineStreamFactory = null,
+    Func<CliProcessInvocation, FakeCliResponse>? responder = null) : ICliProcessRunner
 {
     private readonly List<CliProcessInvocation> _invocations = [];
     private int _wasCanceled;
@@ -22,6 +29,24 @@ internal sealed class FakeCliProcessRunner(
     {
         _invocations.Add(invocation);
         onStart?.Invoke(invocation);
+
+        if (responder is not null)
+        {
+            var response = responder(invocation);
+            if (response.StartException is not null)
+            {
+                throw response.StartException;
+            }
+
+            return new FakeCliProcessHandle(
+                response.StdoutLines,
+                response.Stderr,
+                response.ExitCode,
+                lineStreamFactory,
+                () => Volatile.Write(ref _wasCanceled, 1),
+                () => Volatile.Write(ref _wasDisposed, 1));
+        }
+
         return new FakeCliProcessHandle(
             stdoutLines ?? [],
             stderr,
