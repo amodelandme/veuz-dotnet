@@ -1867,3 +1867,45 @@ body {
 .analysis-item[aria-pressed='true'] {
   box-shadow: inset 3px 0 var(--color-accent);
 }
+
+/* Stage 2 issue view switch and triage queue */
+.stage2-shell .button[aria-pressed="true"],
+.triage-title[aria-expanded="true"],
+.triage-title:hover {
+  background: var(--color-accent-subtle);
+  border-color: var(--color-accent);
+}
+
+.triage-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.triage-title > span:first-child {
+  flex: 1 1 16rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.triage-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.triage-detail .markdown-body {
+  overflow-x: auto;
+}

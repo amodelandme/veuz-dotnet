@@ -154,3 +154,38 @@ export function ticketToContextReference(
     sourceLocation: repository ? `${repository}#${ticket.number}` : null,
   };
 }
+
+export const TRIAGE_LABELS = [
+  'needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'wontfix',
+] as const;
+
+export interface TriageIssue {
+  number: number;
+  title: string;
+  body: string;
+  labels: string[];
+}
+
+export interface TriagePage {
+  repository: string;
+  issues: TriageIssue[];
+  nextCursor?: string | null;
+}
+
+export async function fetchTriage(label: string, cursor: string, signal: AbortSignal): Promise<TriagePage> {
+  const query = new URLSearchParams();
+  if (label) query.set('label', label);
+  if (cursor) query.set('cursor', cursor);
+  const response = await fetch('/api/github/triage' + (query.size ? '?' + query : ''), { signal });
+  if (!response.ok) throw new Error(await readErrorMessage(response, 'Failed to load issues'));
+  return response.json();
+}
+
+export async function updateTriage(repository: string, number: number, label: string): Promise<void> {
+  const response = await fetch(`/api/github/triage/${number}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository, label }),
+  });
+  if (!response.ok) throw new Error(await readErrorMessage(response, 'Failed to update triage label'));
+}
