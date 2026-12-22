@@ -10,7 +10,7 @@ import {
   type StreamingTurn,
 } from '../session';
 import { formatQueuedSummary } from '../session/SessionTranscriptPanel';
-import { SpecTicketsStage } from '../tickets';
+import { TicketsStage } from '../tickets';
 import type { Stage } from './stages';
 
 interface StageViewProps {
@@ -158,7 +158,7 @@ export function StageView({
     return (
       <section className="stage-view stage-view--stage2" aria-labelledby={`stage-${stage.id}-title`}>
         <StageHeader stage={stage} />
-        <SpecTicketsStage
+        <TicketsStage
           liveWork={stage.id === 'live-work'}
           key={repoKey}
           repoKey={repoKey}

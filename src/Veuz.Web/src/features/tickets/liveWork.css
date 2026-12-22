@@ -58,6 +58,7 @@
 }
 
 .live-node {
+  content-visibility: auto;
   position: absolute;
   display: flex;
   flex-direction: column;

@@ -10,7 +10,7 @@ import {
   type GitHubKanbanTicket,
 } from './ticketsApi';
 
-interface SpecTicketsStageProps {
+interface TicketsStageProps {
   repoKey: string;
   liveWork?: boolean;
   selectedContext: AgentContextReference | null;
@@ -22,16 +22,22 @@ interface SpecTicketsStageProps {
  * while switching between the Kanban board and Live Work.
  * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
  */
-export function SpecTicketsStage({
+export function TicketsStage({
   liveWork = false,
   repoKey,
   selectedContext,
   onSelectContext,
-}: SpecTicketsStageProps) {
+}: TicketsStageProps) {
   const leadSelectId = useId();
   const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(null);
   const [refreshCounter, setRefreshCounter] = useState(0);
-  const [board, setBoard] = useState<GitHubBoardResponse | null>(null);
+  const [result, setResult] = useState<{
+    board: GitHubBoardResponse;
+    lead: number | null;
+    liveWork: boolean;
+  } | null>(null);
+  const board = result?.lead === selectedLeadNumber && result.liveWork === liveWork
+    ? result.board : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +49,7 @@ export function SpecTicketsStage({
     fetchGitHubBoard(selectedLeadNumber, controller.signal, liveWork)
       .then((data) => {
         if (!controller.signal.aborted) {
-          setBoard(data);
+          setResult({ board: data, lead: selectedLeadNumber, liveWork });
           setLoading(false);
         }
       })
@@ -74,7 +80,7 @@ export function SpecTicketsStage({
   );
 
   const activeLeadNumber = board?.leadIssue?.number ?? selectedLeadNumber;
-  const leadCandidates = board?.leadCandidates ?? [];
+  const leadCandidates = result?.board.leadCandidates ?? [];
 
   return (
     <div className="stage2-shell">

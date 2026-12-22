@@ -51,6 +51,8 @@ internal static class GitHubBoardBuilder
         var inProgress = new List<GitHubKanbanTicket>();
         var done = new List<GitHubKanbanTicket>();
 
+        // Issue numbers are repository-local. Match GitHub URLs before projecting graph edges.
+        var subIssueUrls = parsedSubIssues.Select(sub => sub.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var aggregatedCriteriaTotal = 0;
         var aggregatedCriteriaCompleted = 0;
 
@@ -81,7 +83,11 @@ internal static class GitHubBoardBuilder
                 Labels: sub.Labels,
                 Assignees: sub.Assignees,
                 OpenBlockers: openBlockers,
-                DependencyNumbers: sub.Blockers.Select(b => b.Number).Distinct().ToArray(),
+                DependencyNumbers: sub.Blockers
+                    .Where(b => b.Url is null || subIssueUrls.Contains(b.Url))
+                    .Select(b => b.Number)
+                    .Distinct()
+                    .ToArray(),
                 PublicSeam: GitHubMarkdownSummary.ExtractPublicSeam(sub.Body),
                 Criteria: items,
                 AcceptanceCriteria: criteria);
@@ -127,8 +133,8 @@ internal static class GitHubBoardBuilder
             Columns: new GitHubKanbanColumns(ready, blocked, inProgress, done));
     }
 
-    private static GitHubAcceptanceCriteriaSummary Summarize(TicketCriterion[] items) =>
-        new(items.Length, items.Count(item => item.Completed));
+    private static GitHubAcceptanceCriteriaSummary Summarize(IReadOnlyList<TicketCriterion> items) =>
+        new(items.Count, items.Count(item => item.Completed));
 
     private static GitHubKanbanColumn ClassifyColumn(
         GitHubIssueState state,

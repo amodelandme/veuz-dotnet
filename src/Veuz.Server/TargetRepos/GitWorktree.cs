@@ -9,7 +9,7 @@ public sealed partial record GitWorktree(string Path, string? Branch, bool Activ
     [GeneratedRegex(@"(?:^|/)(?:issue[-/])?#?([1-9][0-9]*)(?:[-_/]|$)", RegexOptions.IgnoreCase)]
     private static partial Regex IssueToken();
 
-    internal static List<GitWorktree> Parse(string porcelain, string root)
+    internal static IReadOnlyList<GitWorktree> Parse(string porcelain, string root)
     {
         const string branchPrefix = "branch refs/heads/";
         var worktrees = new List<GitWorktree>();

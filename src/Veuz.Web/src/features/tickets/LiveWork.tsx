@@ -1,8 +1,7 @@
-import { useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import type { AgentContextReference } from '../session';
-import { TicketGraph } from './TicketGraph';
+import { TicketGraph, TicketStatus } from './TicketGraph';
 import {
-  COLUMN_TITLE_BY_ID,
   KANBAN_COLUMNS,
   ticketToContextReference,
   type GitHubBoardResponse,
@@ -27,14 +26,17 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [inspectedId, setInspectedId] = useState(selectedTicketId);
-  const tickets = KANBAN_COLUMNS.flatMap(({ key }) => board.columns[key]);
+  const tickets = useMemo(
+    () => KANBAN_COLUMNS.flatMap(({ key }) => board.columns[key]),
+    [board.columns],
+  );
   const inspected = tickets.find(ticket => String(ticket.number) === inspectedId);
-  const query = search.trim().toLowerCase();
-  const visible = tickets.filter(ticket => {
+  const query = useDeferredValue(search.trim().toLowerCase());
+  const visible = useMemo(() => tickets.filter(ticket => {
     const matches = filter === 'all' || filter === ticket.column ||
       (filter === 'tracer' && ticket.labels.some(label => /^tracer[- ]bullet$/i.test(label)));
     return matches && `#${ticket.number} ${ticket.title} ${ticket.publicSeam}`.toLowerCase().includes(query);
-  });
+  }), [tickets, filter, query]);
 
   function select(ticket: GitHubKanbanTicket) {
     setInspectedId(String(ticket.number));
@@ -59,7 +61,9 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
           <input
             type="search"
             aria-label="Search tickets"
-            placeholder="Search tickets"
+            name="ticket-search"
+            autoComplete="off"
+            placeholder="Search by title or #123…"
             value={search}
             onChange={event => setSearch(event.target.value)}
           />
@@ -80,7 +84,7 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
       <aside className="panel live-inspector" aria-label="Ticket Inspector">
         <h2>Ticket Inspector</h2>
         {inspected ? (
-          <TicketInspector ticket={inspected} worktrees={board.worktrees ?? []} onAsk={() => select(inspected)} />
+          <TicketInspector ticket={inspected} worktrees={board.worktrees ?? null} onAsk={() => select(inspected)} />
         ) : <p>Select a ticket to inspect its details.</p>}
       </aside>
     </div>
@@ -89,15 +93,14 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
 
 function TicketInspector({ ticket, worktrees, onAsk }: {
   ticket: GitHubKanbanTicket;
-  worktrees: GitWorktree[];
+  worktrees: GitWorktree[] | null;
   onAsk: () => void;
 }) {
-  const matches = worktrees.filter(tree => tree.issueNumber === ticket.number);
-  const active = worktrees.find(tree => tree.active);
+  const linked = worktrees?.filter(tree => tree.active || tree.issueNumber === ticket.number);
   return (
     <>
       <h3>#{ticket.number} {ticket.title}</h3>
-      <span className={`live-status live-status--${ticket.column}`}>{COLUMN_TITLE_BY_ID.get(ticket.column)}</span>
+      <TicketStatus ticket={ticket} />
       {ticket.openBlockers.length > 0 && (
         <p>Blocked by {ticket.openBlockers.map(b => `#${b.number}`).join(', ')}</p>
       )}
@@ -114,12 +117,13 @@ function TicketInspector({ ticket, worktrees, onAsk }: {
       </section>
       <section>
         <h3>Branch / Worktree</h3>
-        {!matches.length && <p>No branch matched #{ticket.number}.</p>}
-        {worktrees.filter(tree => tree === active || matches.includes(tree)).map(tree => (
+        {!linked ? <p>Git inspection unavailable. Use Refresh to retry.</p>
+          : !linked.some(tree => tree.issueNumber === ticket.number) && <p>No branch matched #{ticket.number}.</p>}
+        {linked?.map(tree => (
           <p key={tree.path}>
             {tree.active && <span>Active checkout · </span>}
-            <code>{tree.branch ?? 'Detached HEAD'}</code><br />
-            <code>{tree.path}</code>
+            <code translate="no">{tree.branch ?? 'Detached HEAD'}</code><br />
+            <code translate="no">{tree.path}</code>
           </p>
         ))}
       </section>

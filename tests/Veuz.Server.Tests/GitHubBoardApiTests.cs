@@ -40,6 +40,12 @@ public sealed class GitHubBoardApiTests : IDisposable
         Assert.True(items[0].GetProperty("completed").GetBoolean());
         Assert.False(items[1].GetProperty("completed").GetBoolean());
 
+        var activeTicket = Assert.Single(board.GetProperty("columns").GetProperty("inProgress").EnumerateArray());
+        Assert.Equal("Configure RS256 token generation and verification.\n\nExpose POST /tokens.",
+            activeTicket.GetProperty("publicSeam").GetString());
+        var criterion = Assert.Single(activeTicket.GetProperty("criteria").EnumerateArray());
+        Assert.Equal("Token signs cleanly", criterion.GetProperty("text").GetString());
+
         var worktrees = board.GetProperty("worktrees").EnumerateArray().ToArray();
         var active = Assert.Single(worktrees, w => w.GetProperty("active").GetBoolean());
         Assert.Equal("feature/1010", active.GetProperty("branch").GetString());
@@ -459,6 +465,7 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "assignees": { "nodes": [{ "login": "agent-bot" }] },
                       "blockedBy": {
                         "nodes": [
+                          { "number": 103, "title": "External", "state": "CLOSED", "url": "https://github.com/acme/other/issues/103" },
                           { "number": 99, "title": "Bootstrap Auth Project", "state": "CLOSED", "url": "https://github.com/acme/auth-service/issues/99" }
                         ]
                       }
@@ -468,7 +475,7 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "title": "JWT Core Setup",
                       "state": "OPEN",
                       "url": "https://github.com/acme/auth-service/issues/102",
-                      "body": "Configure RS256 token generation and verification.\n- [ ] Token signs cleanly",
+                      "body": "## What to build\nConfigure RS256 token generation and verification.\n\nExpose POST /tokens.\n## Acceptance Criteria\n- [ ] Token signs cleanly\n## Implementation notes\n- [ ] Local reminder",
                       "labels": { "nodes": [{ "name": "tracer-bullet" }, { "name": "in-progress" }] },
                       "assignees": { "nodes": [{ "login": "octocat" }] },
                       "blockedBy": { "nodes": [] }

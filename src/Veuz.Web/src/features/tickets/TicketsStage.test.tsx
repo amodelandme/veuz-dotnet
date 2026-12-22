@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
-import { SpecTicketsStage } from './SpecTicketsStage';
+import { TicketsStage } from './TicketsStage';
 import type { GitHubBoardResponse } from './ticketsApi';
 
 const jsonResponse = (body: unknown, status = 200): Response =>
@@ -199,7 +199,7 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
     );
 
     render(
-      <SpecTicketsStage
+      <TicketsStage
         repoKey="/repos/auth-service"
         selectedContext={null}
         onSelectContext={vi.fn()}
@@ -311,7 +311,7 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
 
     const user = userEvent.setup();
     render(
-      <SpecTicketsStage
+      <TicketsStage
         repoKey="/repos/auth-service"
         selectedContext={null}
         onSelectContext={vi.fn()}
@@ -349,7 +349,7 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
     );
 
     render(
-      <SpecTicketsStage
+      <TicketsStage
         repoKey="/repos/empty-repo"
         selectedContext={null}
         onSelectContext={vi.fn()}
@@ -410,4 +410,20 @@ it('keeps the chosen Lead Issue when switching to Live Work and distinguishes un
   expect(inspector.getByText('No branch matched #103.')).toBeVisible();
   expect(inspector.getByText('Blocked by #101')).toBeVisible();
   expect(inspector.getByText('No criteria listed.')).toBeVisible();
+});
+
+it('distinguishes unavailable Git inspection from a checkout without a ticket match', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(makeBoard({ worktrees: null }))));
+  render(
+    <TicketsStage
+      liveWork
+      repoKey="/repos/auth-service"
+      selectedContext={null}
+      onSelectContext={vi.fn()}
+    />,
+  );
+  await user.click(await screen.findByRole('button', { name: /Define Auth Schema/ }));
+  expect(screen.getByText(/Git inspection unavailable/)).toBeVisible();
+  expect(screen.queryByText(/No branch matched/)).toBeNull();
 });

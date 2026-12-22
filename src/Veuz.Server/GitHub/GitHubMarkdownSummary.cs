@@ -14,7 +14,7 @@ internal static partial class GitHubMarkdownSummary
     [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+(?<text>.+)$")]
     private static partial Regex TaskCheckboxRegex();
 
-    [GeneratedRegex(@"^\s*#{1,6}\s+(?<heading>.+?)\s*#*\s*$")]
+    [GeneratedRegex(@"^\s*(?<level>#{1,6})\s+(?<heading>.+?)\s*#*\s*$")]
     private static partial Regex HeadingRegex();
 
     [GeneratedRegex(@"\[(?<text>[^\]]+)\]\([^)]+\)")]
@@ -26,37 +26,47 @@ internal static partial class GitHubMarkdownSummary
     [GeneratedRegex(@"\*{1,2}([^*]+)\*{1,2}|_{1,2}([^_]+)_{1,2}")]
     private static partial Regex EmphasisRegex();
 
-    public static TicketCriterion[] ExtractCriteria(string markdown) =>
-        EnumerateUnfencedLines(markdown)
-            .Select(line => TaskCheckboxRegex().Match(line))
+    public static IReadOnlyList<TicketCriterion> ExtractCriteria(string markdown)
+    {
+        var lines = ExtractSection(markdown, "acceptance criteria") ?? EnumerateUnfencedLines(markdown);
+        return lines.Select(line => TaskCheckboxRegex().Match(line))
             .Where(match => match.Success)
             .Select(match => new TicketCriterion(
                 match.Groups["text"].Value.Trim(),
                 match.Groups["state"].Value != " "))
             .ToArray();
+    }
 
     public static string ExtractPublicSeam(string markdown)
     {
-        var lines = new List<string>();
-        var collecting = false;
+        // The standard to-tickets template describes the boundary under "What to build".
+        var section = ExtractSection(markdown, "public seam / boundary", "public seam", "boundary", "public seam/boundary")
+            ?? ExtractSection(markdown, "what to build");
+        return section is null ? ExtractExcerpt(markdown) : string.Join('\n', section).Trim();
+    }
+
+    private static IEnumerable<string>? ExtractSection(string markdown, params string[] names)
+    {
+        List<string>? section = null;
+        var depth = 0;
         foreach (var line in EnumerateUnfencedLines(markdown))
         {
             var heading = HeadingRegex().Match(line);
             if (heading.Success)
             {
-                if (collecting) break;
-                collecting = heading.Groups["heading"].Value.Trim().ToLowerInvariant()
-                    is "public seam / boundary" or "public seam" or "boundary" or "public seam/boundary";
+                var level = heading.Groups["level"].Length;
+                if (section is not null && level <= depth) break;
+                if (section is null && names.Contains(heading.Groups["heading"].Value.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    section = [];
+                    depth = level;
+                    continue;
+                }
             }
-            else if (collecting)
-            {
-                lines.Add(line);
-            }
+            section?.Add(line);
         }
 
-        // The standard to-tickets template describes the boundary under "What to build".
-        var seam = string.Join('\n', lines).Trim();
-        return seam.Length > 0 ? seam : ExtractExcerpt(markdown);
+        return section;
     }
 
     public static string ExtractExcerpt(string? markdown, int maxLength = DefaultMaxExcerptLength)
