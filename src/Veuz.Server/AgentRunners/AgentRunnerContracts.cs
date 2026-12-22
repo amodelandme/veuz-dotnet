@@ -102,7 +102,8 @@ public sealed record AgentTurnRequest(
     string SessionDirectory,
     string? Model = null,
     IReadOnlyList<BundledSkill>? Skills = null,
-    IReadOnlyList<McpServerConfig>? McpServers = null);
+    IReadOnlyList<McpServerConfig>? McpServers = null,
+    string? ContextHandoff = null);
 
 /// <summary>Adapter boundary wrapping an external coding-agent CLI (ADR-0003).</summary>
 public interface IAgentRunner

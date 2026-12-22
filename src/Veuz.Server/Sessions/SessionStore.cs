@@ -15,17 +15,24 @@ public sealed record SessionMetadata(
     string RepoRootPath,
     string ActiveStageId,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? ActiveRunner = null,
+    string? ActiveModel = null,
+    string? LastInvokedRunner = null,
+    string? LastInvokedModel = null,
+    IReadOnlyList<string>? SettledDecisions = null);
 
 /// <summary>
-/// Reads and writes Session metadata in a user-level external data directory
-/// (<c>&lt;DataDirectory&gt;/sessions/&lt;repoKey&gt;/session.json</c>), keeping every
-/// Target Repo free of <c>veuz-dotnet</c> state.
+/// Reads and writes Session metadata and canonical transcripts in a user-level external data
+/// directory (<c>&lt;DataDirectory&gt;/sessions/&lt;repoKey&gt;/</c>), keeping every Target Repo
+/// free of <c>veuz-dotnet</c> state (ADR-0004, ADR-0006).
 /// </summary>
-public sealed class SessionStore
+public sealed class SessionStore : IDisposable
 {
     private const string DefaultStageId = "grill-and-adr";
+    private const string DefaultRunnerId = "codex";
     private const string SessionFileName = "session.json";
+    private const string TranscriptFileName = "transcript.json";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -33,6 +40,7 @@ public sealed class SessionStore
     };
 
     private readonly string _dataRoot;
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public SessionStore(string? configuredDataDirectory)
     {
@@ -56,36 +64,144 @@ public sealed class SessionStore
     /// </summary>
     public async Task<SessionMetadata> OpenOrCreateAsync(TargetRepo repo, CancellationToken ct)
     {
-        var sessionFile = GetSessionFilePath(repo);
-        if (File.Exists(sessionFile))
+        await _gate.WaitAsync(ct);
+        try
         {
-            await using var readStream = File.OpenRead(sessionFile);
-            var existing = await JsonSerializer.DeserializeAsync<SessionMetadata>(readStream, JsonOptions, ct);
-            if (existing is not null)
-            {
-                var refreshed = existing with
-                {
-                    RepoName = repo.Name,
-                    RepoRootPath = repo.RootPath,
-                    UpdatedAt = DateTimeOffset.UtcNow,
-                };
-                await WriteAtomicAsync(sessionFile, refreshed, ct);
-                return refreshed;
-            }
+            return await OpenOrCreateUnlockedAsync(repo, refreshUpdatedAt: true, ct);
         }
-
-        var now = DateTimeOffset.UtcNow;
-        var created = new SessionMetadata(
-            SessionId: Guid.NewGuid().ToString("N"),
-            RepoName: repo.Name,
-            RepoRootPath: repo.RootPath,
-            ActiveStageId: DefaultStageId,
-            CreatedAt: now,
-            UpdatedAt: now);
-
-        await WriteAtomicAsync(sessionFile, created, ct);
-        return created;
+        finally
+        {
+            _gate.Release();
+        }
     }
+
+    public async Task<SessionMetadata> LoadSessionAsync(TargetRepo repo, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return await OpenOrCreateUnlockedAsync(repo, refreshUpdatedAt: false, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<TranscriptEntry>> LoadTranscriptAsync(TargetRepo repo, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return await LoadTranscriptUnlockedAsync(repo, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task AppendTranscriptEntryAsync(TargetRepo repo, TranscriptEntry entry, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var existing = await LoadTranscriptUnlockedAsync(repo, ct);
+            var updated = new SessionTranscriptDocument([.. existing, entry]);
+            await WriteAtomicAsync(GetTranscriptFilePath(repo), updated, TranscriptFileName, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Persists the user's selected runner/model without overwriting <c>LastInvokedRunner</c> /
+    /// <c>LastInvokedModel</c>, so the next Agent Runner invocation still detects the switch and
+    /// injects a structured handoff payload.
+    /// </summary>
+    public async Task<SessionMetadata> UpdateRunnerSelectionAsync(
+        TargetRepo repo,
+        string runner,
+        string? model,
+        CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var current = await OpenOrCreateUnlockedAsync(repo, refreshUpdatedAt: false, ct);
+            var updated = current with
+            {
+                ActiveRunner = runner,
+                ActiveModel = NormalizeModel(model),
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await WriteAtomicAsync(GetSessionFilePath(repo), updated, SessionFileName, ct);
+            return updated;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Records the runner/model actually invoked for a turn so subsequent turns know whether a
+    /// mid-Session handoff is needed.
+    /// </summary>
+    public async Task<SessionMetadata> RecordTurnInvocationAsync(
+        TargetRepo repo,
+        string runner,
+        string? model,
+        CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var current = await OpenOrCreateUnlockedAsync(repo, refreshUpdatedAt: false, ct);
+            var normalizedModel = NormalizeModel(model);
+            var updated = current with
+            {
+                ActiveRunner = runner,
+                ActiveModel = normalizedModel,
+                LastInvokedRunner = runner,
+                LastInvokedModel = normalizedModel,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await WriteAtomicAsync(GetSessionFilePath(repo), updated, SessionFileName, ct);
+            return updated;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<SessionMetadata> AddSettledDecisionAsync(TargetRepo repo, string decision, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var current = await OpenOrCreateUnlockedAsync(repo, refreshUpdatedAt: false, ct);
+            var decisions = current.SettledDecisions is { Count: > 0 } existing
+                ? [.. existing, decision]
+                : new List<string> { decision };
+            var updated = current with
+            {
+                SettledDecisions = decisions,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await WriteAtomicAsync(GetSessionFilePath(repo), updated, SessionFileName, ct);
+            return updated;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void Dispose() => _gate.Dispose();
 
     public static string GetDefaultDataDirectory()
     {
@@ -99,8 +215,66 @@ public sealed class SessionStore
         return Path.Combine(home, ".local", "share", "veuz-dotnet");
     }
 
+    private async Task<SessionMetadata> OpenOrCreateUnlockedAsync(
+        TargetRepo repo,
+        bool refreshUpdatedAt,
+        CancellationToken ct)
+    {
+        var sessionFile = GetSessionFilePath(repo);
+        if (File.Exists(sessionFile))
+        {
+            await using var readStream = File.OpenRead(sessionFile);
+            var existing = await JsonSerializer.DeserializeAsync<SessionMetadata>(readStream, JsonOptions, ct);
+            if (existing is not null)
+            {
+                if (!refreshUpdatedAt)
+                {
+                    return existing;
+                }
+
+                var refreshed = existing with
+                {
+                    RepoName = repo.Name,
+                    RepoRootPath = repo.RootPath,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                };
+                await WriteAtomicAsync(sessionFile, refreshed, SessionFileName, ct);
+                return refreshed;
+            }
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var created = new SessionMetadata(
+            SessionId: Guid.NewGuid().ToString("N"),
+            RepoName: repo.Name,
+            RepoRootPath: repo.RootPath,
+            ActiveStageId: DefaultStageId,
+            CreatedAt: now,
+            UpdatedAt: now,
+            ActiveRunner: DefaultRunnerId);
+
+        await WriteAtomicAsync(sessionFile, created, SessionFileName, ct);
+        return created;
+    }
+
+    private async Task<IReadOnlyList<TranscriptEntry>> LoadTranscriptUnlockedAsync(TargetRepo repo, CancellationToken ct)
+    {
+        var transcriptFile = GetTranscriptFilePath(repo);
+        if (!File.Exists(transcriptFile))
+        {
+            return [];
+        }
+
+        await using var stream = File.OpenRead(transcriptFile);
+        var document = await JsonSerializer.DeserializeAsync<SessionTranscriptDocument>(stream, JsonOptions, ct);
+        return document?.Entries ?? [];
+    }
+
     private string GetSessionFilePath(TargetRepo repo) =>
         ResolveSessionPath(Path.Combine("sessions", ComputeRepoKey(repo.RootPath), SessionFileName));
+
+    private string GetTranscriptFilePath(TargetRepo repo) =>
+        ResolveSessionPath(Path.Combine("sessions", ComputeRepoKey(repo.RootPath), TranscriptFileName));
 
     private string ResolveSessionPath(string relativePath)
     {
@@ -112,6 +286,9 @@ public sealed class SessionStore
         return resolved;
     }
 
+    private static string? NormalizeModel(string? model) =>
+        string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+
     private static string ComputeRepoKey(string canonicalRootPath)
     {
         var normalized = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -121,37 +298,14 @@ public sealed class SessionStore
         return Convert.ToHexStringLower(hash);
     }
 
-    private static async Task WriteAtomicAsync(string destinationPath, SessionMetadata metadata, CancellationToken ct)
-    {
-        var directory = Path.GetDirectoryName(destinationPath)!;
-        Directory.CreateDirectory(directory);
-
-        var tempPath = Path.Combine(directory, $".{SessionFileName}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-            {
-                await JsonSerializer.SerializeAsync(stream, metadata, JsonOptions, ct);
-            }
-
-            File.Move(tempPath, destinationPath, overwrite: true);
-        }
-        catch
-        {
-            TryDeleteFile(tempPath);
-            throw;
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // Best effort temp cleanup.
-        }
-    }
+    private static Task WriteAtomicAsync<T>(
+        string destinationPath,
+        T payload,
+        string fileLabel,
+        CancellationToken ct) =>
+        AtomicFileWriter.WriteStreamAsync(
+            destinationPath,
+            fileLabel,
+            (stream, token) => JsonSerializer.SerializeAsync(stream, payload, JsonOptions, token),
+            ct);
 }

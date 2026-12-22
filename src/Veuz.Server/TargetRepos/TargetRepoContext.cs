@@ -45,4 +45,19 @@ public sealed class TargetRepoContext(TargetRepo? current = null, SessionMetadat
             _currentSession = session;
         }
     }
+
+    /// <summary>
+    /// Updates the stored Session metadata only if <paramref name="repo"/> is still the active
+    /// Target Repo, preventing stale async completions from reverting a repo switch.
+    /// </summary>
+    public void TryUpdateSession(TargetRepo repo, SessionMetadata session)
+    {
+        lock (_gate)
+        {
+            if (_current is not null && string.Equals(_current.RootPath, repo.RootPath, StringComparison.Ordinal))
+            {
+                _currentSession = session;
+            }
+        }
+    }
 }

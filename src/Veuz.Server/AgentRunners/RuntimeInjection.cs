@@ -31,10 +31,38 @@ internal static partial class RuntimeInjection
         return builder.ToString();
     }
 
-    public static string ComposePromptWithSkills(string prompt, IReadOnlyList<BundledSkill>? skills)
+    public static string? ComposeContextAndSkills(string? contextHandoff, IReadOnlyList<BundledSkill>? skills)
     {
         var skillsBlock = FormatSkillsBlock(skills);
-        return skillsBlock is null ? prompt : $"{skillsBlock}\n\n## User Request\n{prompt}";
+        var hasHandoff = !string.IsNullOrWhiteSpace(contextHandoff);
+        if (!hasHandoff && skillsBlock is null)
+        {
+            return null;
+        }
+
+        if (!hasHandoff)
+        {
+            return skillsBlock;
+        }
+
+        if (skillsBlock is null)
+        {
+            return contextHandoff!.Trim();
+        }
+
+        return $"{contextHandoff!.Trim()}\n\n{skillsBlock.TrimEnd()}";
+    }
+
+    public static string ComposePromptWithSkills(string prompt, IReadOnlyList<BundledSkill>? skills) =>
+        ComposePromptWithContext(prompt, contextHandoff: null, skills);
+
+    public static string ComposePromptWithContext(
+        string prompt,
+        string? contextHandoff,
+        IReadOnlyList<BundledSkill>? skills)
+    {
+        var contextBlock = ComposeContextAndSkills(contextHandoff, skills);
+        return contextBlock is null ? prompt : $"{contextBlock}\n\n## User Request\n{prompt}";
     }
 
     public static IReadOnlyList<string> BuildCodexMcpOverrides(IReadOnlyList<McpServerConfig>? servers)

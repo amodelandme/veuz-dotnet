@@ -41,7 +41,7 @@ internal sealed class GeminiAgentRunner(ICliProcessRunner processRunner) : IAgen
             Arguments: arguments,
             WorkingDirectory: request.TargetRepo.RootPath,
             EnvironmentVariables: env,
-            StandardInput: RuntimeInjection.FormatSkillsBlock(request.Skills));
+            StandardInput: RuntimeInjection.ComposeContextAndSkills(request.ContextHandoff, request.Skills));
 
         await foreach (var agentEvent in AgentRunnerStreamLoop.RunAsync(processRunner, invocation, MapEvent, ct))
         {

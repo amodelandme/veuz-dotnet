@@ -51,6 +51,14 @@ public sealed class TempGitRepo : IDisposable
 
     public string GetStatusPorcelain() => RunGitOutput(RootPath, "status", "--porcelain");
 
+    public void CommitAll(string message)
+    {
+        RunGit(RootPath, "config", "user.email", "test@example.com");
+        RunGit(RootPath, "config", "user.name", "Test User");
+        RunGit(RootPath, "add", "-A");
+        RunGit(RootPath, "commit", "--quiet", "-m", message);
+    }
+
     public void Dispose()
     {
         try

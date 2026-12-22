@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using Veuz.Server.AgentRunners;
+using Veuz.Server.Docs;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
 
@@ -46,6 +47,7 @@ internal static class VeuzServer
             return new BundledSkillCatalog(options.SkillsDirectory);
         });
         builder.Services.AddSingleton<GitClient>();
+        builder.Services.AddSingleton<DocWatchService>();
         builder.Services.AddSingleton<ICliProcessRunner, ProcessCliRunner>();
         builder.Services.AddSingleton<IAgentRunner, CodexAgentRunner>();
         builder.Services.AddSingleton<IAgentRunner, GeminiAgentRunner>();
@@ -88,6 +90,8 @@ internal static class VeuzServer
         });
 
         app.MapTargetRepoEndpoints();
+        app.MapSessionEndpoints();
+        app.MapDocEndpoints();
         app.MapAgentRunnerEndpoints();
 
         // Keep unknown API paths returning 404 instead of falling through to index.html.
