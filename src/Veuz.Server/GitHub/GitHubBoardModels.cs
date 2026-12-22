@@ -1,9 +1,49 @@
 namespace Veuz.Server.GitHub;
 
-/// <summary>GitHub issue label metadata.</summary>
-public sealed record GitHubIssueLabel(string Name, string? Color = null);
+/// <summary>Canonical Stage 2 Kanban columns.</summary>
+public enum GitHubKanbanColumn
+{
+    Ready,
+    Blocked,
+    InProgress,
+    Done,
+}
 
-/// <summary>A native GitHub blocking dependency reference for a sub-issue.</summary>
+public static class GitHubKanbanColumnExtensions
+{
+    public static string ToWireName(this GitHubKanbanColumn column) => column switch
+    {
+        GitHubKanbanColumn.Ready => "ready",
+        GitHubKanbanColumn.Blocked => "blocked",
+        GitHubKanbanColumn.InProgress => "in-progress",
+        GitHubKanbanColumn.Done => "done",
+        _ => throw new ArgumentOutOfRangeException(nameof(column), column, "Unsupported Kanban column."),
+    };
+}
+
+/// <summary>GitHub issue open/closed state.</summary>
+public enum GitHubIssueState
+{
+    Open,
+    Closed,
+}
+
+public static class GitHubIssueStateExtensions
+{
+    public static GitHubIssueState Parse(string? raw) =>
+        string.Equals(raw, "CLOSED", StringComparison.OrdinalIgnoreCase)
+            ? GitHubIssueState.Closed
+            : GitHubIssueState.Open;
+
+    public static string ToWireName(this GitHubIssueState state) => state switch
+    {
+        GitHubIssueState.Open => "open",
+        GitHubIssueState.Closed => "closed",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Unsupported issue state."),
+    };
+}
+
+/// <summary>A native GitHub open blocking dependency reference for a sub-issue.</summary>
 public sealed record GitHubBlockerRef(int Number, string Title, string State, string? Url = null);
 
 /// <summary>Task-list acceptance criteria counts extracted from an issue body (or aggregated across sub-issues).</summary>
@@ -25,7 +65,7 @@ public sealed record GitHubLeadIssueSummary(
     string State,
     string? Url,
     string Excerpt,
-    IReadOnlyList<GitHubIssueLabel> Labels,
+    IReadOnlyList<string> Labels,
     int TotalSubIssues,
     int CompletedSubIssues,
     GitHubAcceptanceCriteriaSummary AcceptanceCriteria);
@@ -38,10 +78,9 @@ public sealed record GitHubKanbanTicket(
     string Column,
     string? Url,
     string Excerpt,
-    IReadOnlyList<GitHubIssueLabel> Labels,
+    IReadOnlyList<string> Labels,
     IReadOnlyList<string> Assignees,
     IReadOnlyList<GitHubBlockerRef> OpenBlockers,
-    IReadOnlyList<GitHubBlockerRef> AllBlockers,
     GitHubAcceptanceCriteriaSummary AcceptanceCriteria);
 
 /// <summary>Four canonical Stage 2 Kanban columns computed from sub-issue state and open blockers.</summary>
@@ -54,7 +93,6 @@ public sealed record GitHubKanbanColumns(
 /// <summary>Response contract for <c>GET /api/github/board</c>.</summary>
 public sealed record GitHubBoardResponse(
     string Repository,
-    string? RepositoryUrl,
     GitHubLeadIssueSummary? LeadIssue,
     IReadOnlyList<GitHubLeadCandidate> LeadCandidates,
     GitHubKanbanColumns Columns);

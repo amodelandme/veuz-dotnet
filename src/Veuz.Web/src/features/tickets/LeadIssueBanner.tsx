@@ -36,8 +36,8 @@ export function LeadIssueBanner({ leadIssue }: LeadIssueBannerProps) {
         <div className="lead-banner__badges">
           <span className="badge badge--accent">EPIC</span>
           {leadIssue.labels.slice(0, 3).map((label) => (
-            <span key={label.name} className="badge">
-              {label.name}
+            <span key={label} className="badge">
+              {label}
             </span>
           ))}
           <span className="badge lead-banner__sync-badge">

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Veuz.Server.AgentRunners;
+using Veuz.Server.Cli;
 using Veuz.Server.Tests.Fixtures;
 
 namespace Veuz.Server.Tests;

@@ -4,7 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Veuz.Server.AgentRunners;
+using Veuz.Server.Cli;
 using Veuz.Server.Tests.Fixtures;
 
 namespace Veuz.Server.Tests;
@@ -47,7 +47,6 @@ public sealed class GitHubBoardApiTests : IDisposable
 
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
         Assert.Equal("acme/auth-service", body.GetProperty("repository").GetString());
-        Assert.Equal("https://github.com/acme/auth-service", body.GetProperty("repositoryUrl").GetString());
 
         // Lead Issue banner data
         var lead = body.GetProperty("leadIssue");
@@ -56,6 +55,7 @@ public sealed class GitHubBoardApiTests : IDisposable
         Assert.Equal(5, lead.GetProperty("totalSubIssues").GetInt32());
         Assert.Equal(1, lead.GetProperty("completedSubIssues").GetInt32());
         Assert.Contains("Implement asymmetric RS256 token verification", lead.GetProperty("excerpt").GetString());
+        Assert.Equal(["to-spec", "ready-for-agent"], lead.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToArray());
 
         var leadCriteria = lead.GetProperty("acceptanceCriteria");
         Assert.Equal(3, leadCriteria.GetProperty("total").GetInt32());
@@ -64,12 +64,13 @@ public sealed class GitHubBoardApiTests : IDisposable
         // Columns: Ready (Frontier), Blocked, In Progress, Done
         var columns = body.GetProperty("columns");
 
-        // #101 is open with only a CLOSED blocker (#99) -> unblocked frontier!
+        // #101 is open with only a CLOSED blocker (#99) and a pre-assigned assignee -> stays Ready (Frontier)!
         var ready = columns.GetProperty("ready").EnumerateArray().ToArray();
         var readyTicket = Assert.Single(ready);
         Assert.Equal(101, readyTicket.GetProperty("number").GetInt32());
         Assert.Equal("Define Auth Schema", readyTicket.GetProperty("title").GetString());
         Assert.Equal("ready", readyTicket.GetProperty("column").GetString());
+        Assert.Equal(["agent-bot"], readyTicket.GetProperty("assignees").EnumerateArray().Select(a => a.GetString()!).ToArray());
         Assert.Empty(readyTicket.GetProperty("openBlockers").EnumerateArray());
         Assert.Equal(2, readyTicket.GetProperty("acceptanceCriteria").GetProperty("total").GetInt32());
         Assert.Equal(1, readyTicket.GetProperty("acceptanceCriteria").GetProperty("completed").GetInt32());
@@ -87,18 +88,19 @@ public sealed class GitHubBoardApiTests : IDisposable
         var blockers105 = ticket105.GetProperty("openBlockers").EnumerateArray().Select(b => b.GetProperty("number").GetInt32()).ToArray();
         Assert.Equal([101, 103], blockers105);
 
-        // #102 is open, unblocked, and assigned -> In Progress!
+        // #102 is open, unblocked, and labeled in-progress -> In Progress!
         var inProgress = columns.GetProperty("inProgress").EnumerateArray().ToArray();
         var activeTicket = Assert.Single(inProgress);
         Assert.Equal(102, activeTicket.GetProperty("number").GetInt32());
         Assert.Equal("in-progress", activeTicket.GetProperty("column").GetString());
         Assert.Equal(["octocat"], activeTicket.GetProperty("assignees").EnumerateArray().Select(a => a.GetString()!).ToArray());
 
-        // #99 is CLOSED -> Done!
+        // #99 is CLOSED even though it had a stale open blocker -> Done with empty openBlockers!
         var done = columns.GetProperty("done").EnumerateArray().ToArray();
         var doneTicket = Assert.Single(done);
         Assert.Equal(99, doneTicket.GetProperty("number").GetInt32());
         Assert.Equal("done", doneTicket.GetProperty("column").GetString());
+        Assert.Empty(doneTicket.GetProperty("openBlockers").EnumerateArray());
 
         // Verify gh ran cleanly via structured arguments (no shell flags) and kept Target Repo clean.
         Assert.Equal(2, fakeCli.Invocations.Count);
@@ -113,7 +115,7 @@ public sealed class GitHubBoardApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Board_supports_explicit_leadIssue_in_progress_label_and_aggregated_acceptance_criteria()
+    public async Task Board_supports_explicit_leadIssue_and_aggregated_acceptance_criteria()
     {
         var fakeCli = new FakeCliProcessRunner(responder: invocation =>
         {
@@ -151,14 +153,16 @@ public sealed class GitHubBoardApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Board_paginates_sub_issues_when_hasNextPage_is_true()
+    public async Task Board_paginates_lead_discovery_and_sub_issues_when_hasNextPage_is_true()
     {
         var fakeCli = new FakeCliProcessRunner(responder: invocation =>
         {
             var query = GetGraphQlQuery(invocation);
             if (query.Contains("subIssuesSummary", StringComparison.Ordinal))
             {
-                return new FakeCliResponse([LeadDiscoveryJson]);
+                return invocation.Arguments.Contains("cursor=DISCOVERY_CURSOR_1")
+                    ? new FakeCliResponse([LeadDiscoveryJson])
+                    : new FakeCliResponse([LeadDiscoveryPage1WithoutLeadJson]);
             }
 
             if (invocation.Arguments.Contains("cursor=CURSOR_PAGE_1"))
@@ -177,7 +181,9 @@ public sealed class GitHubBoardApiTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
 
-        Assert.Equal(3, fakeCli.Invocations.Count);
+        // 2 discovery pages + 2 sub-issue pages
+        Assert.Equal(4, fakeCli.Invocations.Count);
+        Assert.Equal(100, body.GetProperty("leadIssue").GetProperty("number").GetInt32());
         var readyNumbers = body.GetProperty("columns").GetProperty("ready").EnumerateArray().Select(t => t.GetProperty("number").GetInt32()).ToArray();
         Assert.Equal([101, 102], readyNumbers);
     }
@@ -322,27 +328,49 @@ public sealed class GitHubBoardApiTests : IDisposable
         return string.Empty;
     }
 
+    private const string LeadDiscoveryPage1WithoutLeadJson = """
+        {
+          "data": {
+            "repository": {
+              "nameWithOwner": "acme/auth-service",
+              "issues": {
+                "pageInfo": { "hasNextPage": true, "endCursor": "DISCOVERY_CURSOR_1" },
+                "nodes": [
+                  {
+                    "number": 500,
+                    "title": "Recent standalone issue",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/auth-service/issues/500",
+                    "subIssuesSummary": { "total": 0, "completed": 0 }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """;
+
     private const string LeadDiscoveryJson = """
         {
           "data": {
             "repository": {
               "nameWithOwner": "acme/auth-service",
-              "url": "https://github.com/acme/auth-service",
               "issues": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
                 "nodes": [
                   {
                     "number": 100,
                     "title": "Token-Based Authentication Service",
                     "state": "OPEN",
                     "url": "https://github.com/acme/auth-service/issues/100",
-                    "subIssuesSummary": { "total": 5, "completed": 1, "percentCompleted": 20 }
+                    "subIssuesSummary": { "total": 5, "completed": 1 }
                   },
                   {
                     "number": 101,
                     "title": "Define Auth Schema",
                     "state": "OPEN",
                     "url": "https://github.com/acme/auth-service/issues/101",
-                    "subIssuesSummary": { "total": 0, "completed": 0, "percentCompleted": 0 }
+                    "subIssuesSummary": { "total": 0, "completed": 0 }
                   }
                 ]
               }
@@ -356,7 +384,6 @@ public sealed class GitHubBoardApiTests : IDisposable
           "data": {
             "repository": {
               "nameWithOwner": "acme/auth-service",
-              "url": "https://github.com/acme/auth-service",
               "issue": {
                 "number": 100,
                 "title": "Token-Based Authentication Service",
@@ -365,8 +392,8 @@ public sealed class GitHubBoardApiTests : IDisposable
                 "body": "## Overview\n\nImplement asymmetric RS256 token verification, Redis caching, and role permissions.\n\n## Acceptance criteria\n- [x] ADR-004 approved\n- [ ] RS256 verification passing\n- [ ] Integration tests green",
                 "labels": {
                   "nodes": [
-                    { "name": "to-spec", "color": "6366f1" },
-                    { "name": "ready-for-agent", "color": "0e8a16" }
+                    { "name": "to-spec" },
+                    { "name": "ready-for-agent" }
                   ]
                 },
                 "subIssues": {
@@ -379,9 +406,13 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "state": "CLOSED",
                       "url": "https://github.com/acme/auth-service/issues/99",
                       "body": "Initial scaffold.\n- [x] Solution builds",
-                      "labels": { "nodes": [{ "name": "tracer-bullet", "color": "1d76db" }] },
+                      "labels": { "nodes": [{ "name": "tracer-bullet" }] },
                       "assignees": { "nodes": [] },
-                      "blockedBy": { "nodes": [] }
+                      "blockedBy": {
+                        "nodes": [
+                          { "number": 88, "title": "Stale open dependency", "state": "OPEN", "url": "https://github.com/acme/auth-service/issues/88" }
+                        ]
+                      }
                     },
                     {
                       "number": 101,
@@ -389,8 +420,8 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "state": "OPEN",
                       "url": "https://github.com/acme/auth-service/issues/101",
                       "body": "## Parent\n\nToken-Based Authentication Service (#100)\n\n## What to build\n\nDefine token payload, user schema, and database migration boundary.\n\n## Acceptance criteria\n- [x] Schema record defined\n- [ ] Migration tests green",
-                      "labels": { "nodes": [{ "name": "tracer-bullet", "color": "1d76db" }, { "name": "ready-for-agent", "color": "0e8a16" }] },
-                      "assignees": { "nodes": [] },
+                      "labels": { "nodes": [{ "name": "tracer-bullet" }, { "name": "ready-for-agent" }] },
+                      "assignees": { "nodes": [{ "login": "agent-bot" }] },
                       "blockedBy": {
                         "nodes": [
                           { "number": 99, "title": "Bootstrap Auth Project", "state": "CLOSED", "url": "https://github.com/acme/auth-service/issues/99" }
@@ -403,7 +434,7 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "state": "OPEN",
                       "url": "https://github.com/acme/auth-service/issues/102",
                       "body": "Configure RS256 token generation and verification.\n- [ ] Token signs cleanly",
-                      "labels": { "nodes": [{ "name": "tracer-bullet", "color": "1d76db" }] },
+                      "labels": { "nodes": [{ "name": "tracer-bullet" }, { "name": "in-progress" }] },
                       "assignees": { "nodes": [{ "login": "octocat" }] },
                       "blockedBy": { "nodes": [] }
                     },
@@ -450,7 +481,6 @@ public sealed class GitHubBoardApiTests : IDisposable
           "data": {
             "repository": {
               "nameWithOwner": "acme/auth-service",
-              "url": "https://github.com/acme/auth-service",
               "issue": {
                 "number": 200,
                 "title": "Observability Rollout",
@@ -468,7 +498,7 @@ public sealed class GitHubBoardApiTests : IDisposable
                       "state": "OPEN",
                       "url": "https://github.com/acme/auth-service/issues/201",
                       "body": "Wire tracing middleware.\n- [x] Middleware added\n- [ ] Traces verified",
-                      "labels": { "nodes": [{ "name": "in-progress", "color": "fbca04" }] },
+                      "labels": { "nodes": [{ "name": "in-progress" }] },
                       "assignees": { "nodes": [] },
                       "blockedBy": { "nodes": [] }
                     },
@@ -495,7 +525,6 @@ public sealed class GitHubBoardApiTests : IDisposable
           "data": {
             "repository": {
               "nameWithOwner": "acme/auth-service",
-              "url": "https://github.com/acme/auth-service",
               "issue": {
                 "number": 100,
                 "title": "Token-Based Authentication Service",
@@ -530,7 +559,6 @@ public sealed class GitHubBoardApiTests : IDisposable
           "data": {
             "repository": {
               "nameWithOwner": "acme/auth-service",
-              "url": "https://github.com/acme/auth-service",
               "issue": {
                 "number": 100,
                 "title": "Token-Based Authentication Service",
@@ -565,15 +593,15 @@ public sealed class GitHubBoardApiTests : IDisposable
           "data": {
             "repository": {
               "nameWithOwner": "acme/empty-repo",
-              "url": "https://github.com/acme/empty-repo",
               "issues": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
                 "nodes": [
                   {
                     "number": 5,
                     "title": "Standalone bug",
                     "state": "OPEN",
                     "url": "https://github.com/acme/empty-repo/issues/5",
-                    "subIssuesSummary": { "total": 0, "completed": 0, "percentCompleted": 0 }
+                    "subIssuesSummary": { "total": 0, "completed": 0 }
                   }
                 ]
               }
@@ -587,7 +615,6 @@ public sealed class GitHubBoardApiTests : IDisposable
           "data": {
             "repository": {
               "nameWithOwner": "acme/auth-service",
-              "url": "https://github.com/acme/auth-service",
               "issue": null
             }
           },

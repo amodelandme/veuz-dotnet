@@ -14,17 +14,13 @@ const jsonResponse = (body: unknown, status = 200): Response =>
 function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardResponse {
   return {
     repository: 'acme/auth-service',
-    repositoryUrl: 'https://github.com/acme/auth-service',
     leadIssue: {
       number: 100,
       title: 'Token-Based Authentication Service',
       state: 'open',
       url: 'https://github.com/acme/auth-service/issues/100',
       excerpt: 'Implement asymmetric RS256 token verification, Redis caching, and role permissions.',
-      labels: [
-        { name: 'to-spec', color: '6366f1' },
-        { name: 'ready-for-agent', color: '0e8a16' },
-      ],
+      labels: ['to-spec', 'ready-for-agent'],
       totalSubIssues: 5,
       completedSubIssues: 1,
       acceptanceCriteria: { total: 7, completed: 2 },
@@ -56,10 +52,9 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           column: 'ready',
           url: 'https://github.com/acme/auth-service/issues/101',
           excerpt: 'Define token payload, user schema, and database migration boundary.',
-          labels: [{ name: 'tracer-bullet', color: '1d76db' }],
-          assignees: [],
+          labels: ['tracer-bullet'],
+          assignees: ['agent-bot'],
           openBlockers: [],
-          allBlockers: [],
           acceptanceCriteria: { total: 2, completed: 1 },
         },
       ],
@@ -74,7 +69,6 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           labels: [],
           assignees: [],
           openBlockers: [{ number: 101, title: 'Define Auth Schema', state: 'open' }],
-          allBlockers: [{ number: 101, title: 'Define Auth Schema', state: 'open' }],
           acceptanceCriteria: { total: 0, completed: 0 },
         },
         {
@@ -90,10 +84,6 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
             { number: 101, title: 'Define Auth Schema', state: 'open' },
             { number: 103, title: 'DB Migration', state: 'open' },
           ],
-          allBlockers: [
-            { number: 101, title: 'Define Auth Schema', state: 'open' },
-            { number: 103, title: 'DB Migration', state: 'open' },
-          ],
           acceptanceCriteria: { total: 3, completed: 0 },
         },
       ],
@@ -105,10 +95,9 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           column: 'in-progress',
           url: 'https://github.com/acme/auth-service/issues/102',
           excerpt: 'Configure RS256 token generation and verification.',
-          labels: [{ name: 'in-progress', color: 'fbca04' }],
+          labels: ['in-progress'],
           assignees: ['octocat'],
           openBlockers: [],
-          allBlockers: [],
           acceptanceCriteria: { total: 2, completed: 0 },
         },
       ],
@@ -123,7 +112,6 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           labels: [],
           assignees: [],
           openBlockers: [],
-          allBlockers: [],
           acceptanceCriteria: { total: 1, completed: 1 },
         },
       ],
@@ -169,6 +157,7 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
 
     expect(within(readyCol).getByText('#101')).toBeInTheDocument();
     expect(within(readyCol).getByText('Define Auth Schema')).toBeInTheDocument();
+    expect(within(readyCol).getByText('Assignee: agent-bot')).toBeInTheDocument();
     expect(within(readyCol).getByText('1/2 criteria')).toBeInTheDocument();
 
     expect(within(blockedCol).getByText('DB Migration')).toBeInTheDocument();
@@ -180,9 +169,10 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
     expect(within(inProgressCol).getByText('Assignee: octocat')).toBeInTheDocument();
 
     expect(within(doneCol).getByText('Bootstrap Auth Project')).toBeInTheDocument();
+    expect(within(doneCol).queryByText(/Blocked by/i)).not.toBeInTheDocument();
   });
 
-  it('attaches a clicked ticket card as the active context chip in the universal bottom prompt bar', async () => {
+  it('attaches and toggles a clicked ticket card as the active context chip in the universal bottom prompt bar', async () => {
     const board = makeBoard();
     vi.stubGlobal(
       'fetch',
@@ -241,7 +231,14 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
     expect(within(promptBar).getByText('Ticket')).toBeInTheDocument();
     expect(within(promptBar).getByText('#103: DB Migration')).toBeInTheDocument();
 
-    // Removing the chip clears selection on the card
+    // Clicking the selected card again toggles selection off cleanly
+    await user.click(ticketButton);
+    expect(ticketButton).toHaveAttribute('aria-pressed', 'false');
+    expect(within(promptBar).queryByText('#103: DB Migration')).not.toBeInTheDocument();
+
+    // Re-select and dismiss via the chip's × remove button
+    await user.click(ticketButton);
+    expect(ticketButton).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(promptBar).getByRole('button', { name: /Remove context #103: DB Migration/i }));
     expect(within(promptBar).queryByText('#103: DB Migration')).not.toBeInTheDocument();
     expect(ticketButton).toHaveAttribute('aria-pressed', 'false');
@@ -316,7 +313,6 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
         Promise.resolve(
           jsonResponse({
             repository: 'acme/empty-repo',
-            repositoryUrl: 'https://github.com/acme/empty-repo',
             leadIssue: null,
             leadCandidates: [],
             columns: { ready: [], blocked: [], inProgress: [], done: [] },

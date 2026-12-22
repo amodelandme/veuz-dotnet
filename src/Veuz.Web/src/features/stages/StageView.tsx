@@ -113,12 +113,7 @@ export function StageView({
   if (stage.id === 'grill-and-adr' && repoKey) {
     return (
       <section className="stage-view stage-view--fill" aria-labelledby={`stage-${stage.id}-title`}>
-        <div className="stage-view__header">
-          <h1 id={`stage-${stage.id}-title`} className="stage-view__title">
-            {stage.label}
-          </h1>
-          <p className="stage-view__summary stage-view__summary--compact">{stage.summary}</p>
-        </div>
+        <StageHeader stage={stage} />
         <div className="stage1-split">
           <SessionTranscriptPanel
             session={session}
@@ -152,13 +147,9 @@ export function StageView({
   if (stage.id === 'spec-and-tickets' && repoKey) {
     return (
       <section className="stage-view stage-view--stage2" aria-labelledby={`stage-${stage.id}-title`}>
-        <div className="stage-view__header">
-          <h1 id={`stage-${stage.id}-title`} className="stage-view__title">
-            {stage.label}
-          </h1>
-          <p className="stage-view__summary stage-view__summary--compact">{stage.summary}</p>
-        </div>
+        <StageHeader stage={stage} />
         <SpecTicketsStage
+          key={repoKey}
           repoKey={repoKey}
           selectedContext={selectedContext}
           onSelectContext={onSelectContext}
@@ -175,5 +166,16 @@ export function StageView({
       <p className="stage-view__summary">{stage.summary}</p>
       <div className="panel stage-view__placeholder">This Stage’s view is not built yet.</div>
     </section>
+  );
+}
+
+function StageHeader({ stage }: { stage: Stage }) {
+  return (
+    <div className="stage-view__header">
+      <h1 id={`stage-${stage.id}-title`} className="stage-view__title">
+        {stage.label}
+      </h1>
+      <p className="stage-view__summary stage-view__summary--compact">{stage.summary}</p>
+    </div>
   );
 }

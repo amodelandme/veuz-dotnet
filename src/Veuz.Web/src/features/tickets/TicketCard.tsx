@@ -18,7 +18,7 @@ function formatCriteriaLabel(total: number, completed: number): string {
  * universal bottom prompt bar without nesting interactive elements.
  */
 export function TicketCard({ ticket, isSelected, onSelect }: TicketCardProps) {
-  const hasBlockers = ticket.openBlockers.length > 0;
+  const showBlockers = ticket.column === 'blocked' && ticket.openBlockers.length > 0;
   const hasCriteria = ticket.acceptanceCriteria.total > 0;
   const hasAssignees = ticket.assignees.length > 0;
   const hasFooter = hasCriteria || hasAssignees;
@@ -36,7 +36,7 @@ export function TicketCard({ ticket, isSelected, onSelect }: TicketCardProps) {
           <span className="ticket-card__title">{ticket.title}</span>
         </div>
 
-        {hasBlockers ? (
+        {showBlockers ? (
           <div className="ticket-card__blockers">
             <span className="ticket-card__blocker-badge">
               Blocked by {ticket.openBlockers.map((b) => `#${b.number}`).join(', ')}
@@ -47,8 +47,8 @@ export function TicketCard({ ticket, isSelected, onSelect }: TicketCardProps) {
         {ticket.labels.length > 0 ? (
           <div className="ticket-card__labels">
             {ticket.labels.slice(0, 3).map((label) => (
-              <span key={label.name} className="ticket-card__label">
-                {label.name}
+              <span key={label} className="ticket-card__label">
+                {label}
               </span>
             ))}
           </div>

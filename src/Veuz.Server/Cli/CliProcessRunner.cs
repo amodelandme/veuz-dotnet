@@ -2,11 +2,39 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 
-namespace Veuz.Server.AgentRunners;
+namespace Veuz.Server.Cli;
 
 /// <summary>
-/// Production <see cref="ICliProcessRunner"/> that invokes external coding-agent CLIs strictly
-/// via <see cref="ProcessStartInfo.ArgumentList"/> (never shell interpolation), drains stderr
+/// Describes an external CLI process launch. Arguments are always passed individually
+/// (mirroring <see cref="ProcessStartInfo.ArgumentList"/>), never via a shell.
+/// </summary>
+public sealed record CliProcessInvocation(
+    string Executable,
+    IReadOnlyList<string> Arguments,
+    string WorkingDirectory,
+    IReadOnlyDictionary<string, string?> EnvironmentVariables,
+    string? StandardInput = null);
+
+/// <summary>Running external CLI process handle.</summary>
+public interface ICliProcessHandle : IAsyncDisposable
+{
+    IAsyncEnumerable<string> ReadStandardOutputLinesAsync(CancellationToken ct);
+    Task<string> ReadStandardErrorAsync(CancellationToken ct);
+    Task<int> WaitForExitAsync(CancellationToken ct);
+}
+
+/// <summary>
+/// Narrow process-spawning seam shared by external CLI adapters (<c>codex</c>, <c>gemini</c>,
+/// <c>gh</c>) and substituted in tests to run deterministically offline.
+/// </summary>
+public interface ICliProcessRunner
+{
+    ICliProcessHandle Start(CliProcessInvocation invocation);
+}
+
+/// <summary>
+/// Production <see cref="ICliProcessRunner"/> that invokes external CLIs strictly via
+/// <see cref="ProcessStartInfo.ArgumentList"/> (never shell interpolation), drains stderr
 /// eagerly to avoid pipe deadlocks, and terminates the process tree on cancellation or disposal.
 /// </summary>
 internal sealed class ProcessCliRunner : ICliProcessRunner

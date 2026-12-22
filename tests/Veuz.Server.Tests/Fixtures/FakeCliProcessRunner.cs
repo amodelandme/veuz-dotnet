@@ -1,5 +1,5 @@
 using System.Runtime.CompilerServices;
-using Veuz.Server.AgentRunners;
+using Veuz.Server.Cli;
 
 namespace Veuz.Server.Tests.Fixtures;
 

@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
-using Veuz.Server.AgentRunners;
+using Veuz.Server.Cli;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.GitHub;
@@ -18,6 +18,7 @@ public interface IGitHubIssuesClient
 /// </summary>
 internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGitHubIssuesClient
 {
+    private const int MaxDiscoveryPages = 5;
     private const int MaxSubIssuePages = 10;
 
     private static readonly IReadOnlyDictionary<string, string?> GhEnvironment =
@@ -27,20 +28,15 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
             ["NO_COLOR"] = "1",
         };
 
-    private static readonly HashSet<string> InProgressLabelNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "in-progress",
-        "in progress",
-        "status:in-progress",
-        "wip",
-    };
-
     private const string LeadDiscoveryQuery = """
-        query($owner:String!, $name:String!) {
+        query($owner:String!, $name:String!, $cursor:String) {
           repository(owner:$owner, name:$name) {
             nameWithOwner
-            url
-            issues(first:50, states:OPEN, orderBy:{field:UPDATED_AT, direction:DESC}) {
+            issues(first:100, after:$cursor, states:OPEN, orderBy:{field:UPDATED_AT, direction:DESC}) {
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
               nodes {
                 number
                 title
@@ -49,7 +45,6 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
                 subIssuesSummary {
                   total
                   completed
-                  percentCompleted
                 }
               }
             }
@@ -61,7 +56,6 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
         query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
           repository(owner:$owner, name:$name) {
             nameWithOwner
-            url
             issue(number:$number) {
               number
               title
@@ -71,7 +65,6 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
               labels(first:20) {
                 nodes {
                   name
-                  color
                 }
               }
               subIssues(first:100, after:$cursor) {
@@ -89,7 +82,6 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
                   labels(first:20) {
                     nodes {
                       name
-                      color
                     }
                   }
                   assignees(first:10) {
@@ -114,26 +106,20 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
 
     public async Task<GitHubBoardResult> GetBoardAsync(TargetRepo repo, int? leadIssueNumber, CancellationToken ct)
     {
-        var discovery = await RunGraphQlAsync(repo, LeadDiscoveryQuery, extraArgs: [], ct);
+        var discovery = await DiscoverLeadCandidatesAsync(repo, ct);
         if (discovery.Error is not null)
         {
             return GitHubBoardResult.Failure(discovery.Error);
         }
 
-        using var discoveryDoc = discovery.Document!;
-        if (!TryGetRepositoryElement(discoveryDoc.RootElement, out var repoElement, out var repoName, out var repoUrl, out var repoError))
-        {
-            return GitHubBoardResult.Failure(repoError!);
-        }
-
-        var leadCandidates = ParseLeadCandidates(repoElement);
+        var repoName = discovery.RepositoryName!;
+        var leadCandidates = discovery.Candidates!;
         var selectedLeadNumber = leadIssueNumber ?? leadCandidates.FirstOrDefault()?.Number;
 
         if (selectedLeadNumber is null)
         {
             return GitHubBoardResult.Success(new GitHubBoardResponse(
                 Repository: repoName,
-                RepositoryUrl: repoUrl,
                 LeadIssue: null,
                 LeadCandidates: leadCandidates,
                 Columns: new GitHubKanbanColumns([], [], [], [])));
@@ -162,15 +148,14 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
             }
 
             using var boardDoc = boardResponse.Document!;
-            if (!TryGetRepositoryElement(boardDoc.RootElement, out var boardRepoElement, out var resolvedRepoName, out var resolvedRepoUrl, out var boardRepoError))
+            var repoLookup = ResolveRepository(boardDoc.RootElement);
+            if (repoLookup.Error is not null)
             {
-                return GitHubBoardResult.Failure(boardRepoError!);
+                return GitHubBoardResult.Failure(repoLookup.Error);
             }
 
-            repoName = resolvedRepoName;
-            repoUrl = resolvedRepoUrl ?? repoUrl;
-
-            if (!boardRepoElement.TryGetProperty("issue", out var issueElement)
+            repoName = repoLookup.RepositoryName;
+            if (!repoLookup.Element.TryGetProperty("issue", out var issueElement)
                 || issueElement.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             {
                 return GitHubBoardResult.Failure(new GitHubCliError(
@@ -191,8 +176,44 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
             cursor = endCursor;
         }
 
-        var board = BuildBoardResponse(repoName, repoUrl, leadIssue!, leadCandidates, subIssues);
-        return GitHubBoardResult.Success(board);
+        return GitHubBoardResult.Success(GitHubBoardBuilder.Build(repoName, leadIssue!, leadCandidates, subIssues));
+    }
+
+    private async Task<LeadDiscoveryResult> DiscoverLeadCandidatesAsync(TargetRepo repo, CancellationToken ct)
+    {
+        var candidates = new List<GitHubLeadCandidate>();
+        string? repoName = null;
+        string? cursor = null;
+
+        for (var page = 0; page < MaxDiscoveryPages; page++)
+        {
+            IReadOnlyList<string> extraArgs = cursor is null ? [] : ["-f", $"cursor={cursor}"];
+            var response = await RunGraphQlAsync(repo, LeadDiscoveryQuery, extraArgs, ct);
+            if (response.Error is not null)
+            {
+                return new LeadDiscoveryResult(null, null, response.Error);
+            }
+
+            using var doc = response.Document!;
+            var repoLookup = ResolveRepository(doc.RootElement);
+            if (repoLookup.Error is not null)
+            {
+                return new LeadDiscoveryResult(null, null, repoLookup.Error);
+            }
+
+            repoName = repoLookup.RepositoryName;
+            var (pageCandidates, hasNextPage, endCursor) = ParseLeadCandidatesPage(repoLookup.Element);
+            candidates.AddRange(pageCandidates);
+
+            if (!hasNextPage || string.IsNullOrWhiteSpace(endCursor))
+            {
+                break;
+            }
+
+            cursor = endCursor;
+        }
+
+        return new LeadDiscoveryResult(repoName ?? "unknown", candidates, null);
     }
 
     private async Task<(JsonDocument? Document, GitHubCliError? Error)> RunGraphQlAsync(
@@ -288,32 +309,20 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
 
         if (ContainsAny(combined, "not logged into", "gh auth login", "bad credentials", "authentication", "http 401", "requires authentication"))
         {
-            return new GitHubCliError(
-                GitHubCliErrorKind.NotAuthenticated,
-                "GitHub CLI is not authenticated.",
-                detail);
+            return new GitHubCliError(GitHubCliErrorKind.NotAuthenticated, "GitHub CLI is not authenticated.", detail);
         }
 
         if (ContainsAny(combined, "not a git repository", "none of the git remotes", "no git remotes", "could not resolve to a repository", "could not determine base repository"))
         {
-            return new GitHubCliError(
-                GitHubCliErrorKind.NotGitHubRepository,
-                "Target Repo is not connected to a GitHub repository.",
-                detail);
+            return new GitHubCliError(GitHubCliErrorKind.NotGitHubRepository, "Target Repo is not connected to a GitHub repository.", detail);
         }
 
         if (ContainsAny(combined, "could not resolve to an issue", "not_found", "http 404"))
         {
-            return new GitHubCliError(
-                GitHubCliErrorKind.IssueNotFound,
-                "GitHub issue not found.",
-                detail);
+            return new GitHubCliError(GitHubCliErrorKind.IssueNotFound, "GitHub issue not found.", detail);
         }
 
-        return new GitHubCliError(
-            GitHubCliErrorKind.CommandFailed,
-            "GitHub CLI query failed.",
-            detail);
+        return new GitHubCliError(GitHubCliErrorKind.CommandFailed, "GitHub CLI query failed.", detail);
     }
 
     private static bool TryExtractGraphQlError(JsonElement root, out GitHubCliError? error)
@@ -326,13 +335,20 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
             return false;
         }
 
+        if (TryGetRepositoryNode(root, out var repoElement)
+            && ((repoElement.TryGetProperty("issue", out var issueElement) && issueElement.ValueKind == JsonValueKind.Object)
+                || (repoElement.TryGetProperty("issues", out var issuesElement) && issuesElement.ValueKind == JsonValueKind.Object)))
+        {
+            error = null;
+            return false;
+        }
+
         var messages = new List<string>();
         var isNotFound = false;
 
         foreach (var item in errorsElement.EnumerateArray())
         {
-            var type = GetOptionalString(item, "type");
-            if (string.Equals(type, "NOT_FOUND", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(GetOptionalString(item, "type"), "NOT_FOUND", StringComparison.OrdinalIgnoreCase))
             {
                 isNotFound = true;
             }
@@ -345,67 +361,53 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
         }
 
         var detail = messages.Count > 0 ? string.Join(" ", messages) : "GitHub GraphQL API returned errors.";
-
-        // If partial data was returned with a valid repository and issue node, ignore non-fatal warnings;
-        // otherwise surface the GraphQL error.
-        if (root.TryGetProperty("data", out var dataElement)
-            && dataElement.ValueKind == JsonValueKind.Object
-            && dataElement.TryGetProperty("repository", out var repoElement)
-            && repoElement.ValueKind == JsonValueKind.Object)
-        {
-            if (repoElement.TryGetProperty("issue", out var issueElement)
-                && issueElement.ValueKind == JsonValueKind.Object)
-            {
-                error = null;
-                return false;
-            }
-
-            if (repoElement.TryGetProperty("issues", out var issuesElement)
-                && issuesElement.ValueKind == JsonValueKind.Object)
-            {
-                error = null;
-                return false;
-            }
-        }
-
         error = isNotFound
             ? new GitHubCliError(GitHubCliErrorKind.IssueNotFound, "GitHub resource not found.", detail)
             : new GitHubCliError(GitHubCliErrorKind.CommandFailed, "GitHub GraphQL query failed.", detail);
         return true;
     }
 
-    private static bool TryGetRepositoryElement(
-        JsonElement root,
-        out JsonElement repoElement,
-        out string repoName,
-        out string? repoUrl,
-        out GitHubCliError? error)
+    private static RepositoryLookup ResolveRepository(JsonElement root)
+    {
+        if (TryGetRepositoryNode(root, out var repoElement))
+        {
+            var repoName = GetOptionalString(repoElement, "nameWithOwner") ?? "unknown";
+            return new RepositoryLookup(repoElement, repoName, null);
+        }
+
+        return new RepositoryLookup(
+            default,
+            string.Empty,
+            new GitHubCliError(
+                GitHubCliErrorKind.NotGitHubRepository,
+                "Target Repo is not connected to a GitHub repository.",
+                "GitHub did not return repository metadata for the current Target Repo."));
+    }
+
+    private static bool TryGetRepositoryNode(JsonElement root, out JsonElement repoElement)
     {
         if (root.TryGetProperty("data", out var dataElement)
             && dataElement.ValueKind == JsonValueKind.Object
             && dataElement.TryGetProperty("repository", out repoElement)
             && repoElement.ValueKind == JsonValueKind.Object)
         {
-            repoName = GetOptionalString(repoElement, "nameWithOwner") ?? "unknown";
-            repoUrl = GetOptionalString(repoElement, "url");
-            error = null;
             return true;
         }
 
         repoElement = default;
-        repoName = string.Empty;
-        repoUrl = null;
-        error = new GitHubCliError(
-            GitHubCliErrorKind.NotGitHubRepository,
-            "Target Repo is not connected to a GitHub repository.",
-            "GitHub did not return repository metadata for the current Target Repo.");
         return false;
     }
 
-    private static IReadOnlyList<GitHubLeadCandidate> ParseLeadCandidates(JsonElement repoElement)
+    private static (List<GitHubLeadCandidate> Candidates, bool HasNextPage, string? EndCursor) ParseLeadCandidatesPage(
+        JsonElement repoElement)
     {
         var candidates = new List<GitHubLeadCandidate>();
-        foreach (var node in EnumerateConnectionNodes(repoElement, "issues"))
+        if (!repoElement.TryGetProperty("issues", out var issuesElement) || issuesElement.ValueKind != JsonValueKind.Object)
+        {
+            return (candidates, false, null);
+        }
+
+        foreach (var node in EnumerateNodesArray(issuesElement))
         {
             var total = 0;
             var completed = 0;
@@ -423,18 +425,18 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
             candidates.Add(new GitHubLeadCandidate(
                 Number: GetOptionalInt(node, "number"),
                 Title: GetOptionalString(node, "title") ?? string.Empty,
-                State: NormalizeState(GetOptionalString(node, "state")),
+                State: GitHubIssueStateExtensions.Parse(GetOptionalString(node, "state")).ToWireName(),
                 Url: GetOptionalString(node, "url"),
                 TotalSubIssues: total,
                 CompletedSubIssues: completed));
         }
 
-        return candidates;
+        var (hasNextPage, endCursor) = ParsePageInfo(issuesElement);
+        return (candidates, hasNextPage, endCursor);
     }
 
     private static ParsedLeadIssue ParseLeadIssue(JsonElement issueElement)
     {
-        var body = GetOptionalString(issueElement, "body");
         var totalSubIssues = 0;
         if (issueElement.TryGetProperty("subIssues", out var subIssuesElement)
             && subIssuesElement.ValueKind == JsonValueKind.Object)
@@ -445,9 +447,9 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
         return new ParsedLeadIssue(
             Number: GetOptionalInt(issueElement, "number"),
             Title: GetOptionalString(issueElement, "title") ?? string.Empty,
-            State: NormalizeState(GetOptionalString(issueElement, "state")),
+            State: GitHubIssueStateExtensions.Parse(GetOptionalString(issueElement, "state")),
             Url: GetOptionalString(issueElement, "url"),
-            Body: body ?? string.Empty,
+            Body: GetOptionalString(issueElement, "body") ?? string.Empty,
             Labels: ParseLabels(issueElement),
             TotalCount: totalSubIssues);
     }
@@ -464,38 +466,25 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
 
         foreach (var node in EnumerateNodesArray(subIssuesElement))
         {
-            var assignees = new List<string>();
-            foreach (var assigneeNode in EnumerateConnectionNodes(node, "assignees"))
-            {
-                var login = GetOptionalString(assigneeNode, "login");
-                if (!string.IsNullOrWhiteSpace(login))
-                {
-                    assignees.Add(login);
-                }
-            }
+            var assignees = EnumerateConnectionNodes(node, "assignees")
+                .Select(a => GetOptionalString(a, "login"))
+                .Where(login => !string.IsNullOrWhiteSpace(login))
+                .Select(login => login!)
+                .ToArray();
 
-            var blockers = new List<GitHubBlockerRef>();
-            foreach (var blockerNode in EnumerateConnectionNodes(node, "blockedBy"))
-            {
-                var blockerNumber = GetOptionalInt(blockerNode, "number");
-                if (blockerNumber <= 0)
-                {
-                    continue;
-                }
-
-                blockers.Add(new GitHubBlockerRef(
-                    Number: blockerNumber,
-                    Title: GetOptionalString(blockerNode, "title") ?? string.Empty,
-                    State: NormalizeState(GetOptionalString(blockerNode, "state")),
-                    Url: GetOptionalString(blockerNode, "url")));
-            }
-
-            blockers.Sort((a, b) => a.Number.CompareTo(b.Number));
+            var blockers = EnumerateConnectionNodes(node, "blockedBy")
+                .Select(b => new ParsedBlocker(
+                    Number: GetOptionalInt(b, "number"),
+                    Title: GetOptionalString(b, "title") ?? string.Empty,
+                    State: GitHubIssueStateExtensions.Parse(GetOptionalString(b, "state")),
+                    Url: GetOptionalString(b, "url")))
+                .Where(b => b.Number > 0)
+                .ToArray();
 
             nodes.Add(new ParsedSubIssue(
                 Number: GetOptionalInt(node, "number"),
                 Title: GetOptionalString(node, "title") ?? string.Empty,
-                State: NormalizeState(GetOptionalString(node, "state")),
+                State: GitHubIssueStateExtensions.Parse(GetOptionalString(node, "state")),
                 Url: GetOptionalString(node, "url"),
                 Body: GetOptionalString(node, "body") ?? string.Empty,
                 Labels: ParseLabels(node),
@@ -503,186 +492,38 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
                 Blockers: blockers));
         }
 
-        var hasNextPage = false;
-        string? endCursor = null;
-        if (subIssuesElement.TryGetProperty("pageInfo", out var pageInfo) && pageInfo.ValueKind == JsonValueKind.Object)
-        {
-            hasNextPage = pageInfo.TryGetProperty("hasNextPage", out var hasNextProp)
-                && hasNextProp.ValueKind == JsonValueKind.True;
-            endCursor = GetOptionalString(pageInfo, "endCursor");
-        }
-
+        var (hasNextPage, endCursor) = ParsePageInfo(subIssuesElement);
         return (nodes, hasNextPage, endCursor);
     }
 
-    private static GitHubBoardResponse BuildBoardResponse(
-        string repoName,
-        string? repoUrl,
-        ParsedLeadIssue leadIssue,
-        IReadOnlyList<GitHubLeadCandidate> leadCandidates,
-        IReadOnlyList<ParsedSubIssue> parsedSubIssues)
+    private static (bool HasNextPage, string? EndCursor) ParsePageInfo(JsonElement connection)
     {
-        var ready = new List<GitHubKanbanTicket>();
-        var blocked = new List<GitHubKanbanTicket>();
-        var inProgress = new List<GitHubKanbanTicket>();
-        var done = new List<GitHubKanbanTicket>();
-
-        var aggregatedCriteriaTotal = 0;
-        var aggregatedCriteriaCompleted = 0;
-
-        foreach (var sub in parsedSubIssues)
+        if (!connection.TryGetProperty("pageInfo", out var pageInfo) || pageInfo.ValueKind != JsonValueKind.Object)
         {
-            var openBlockers = sub.Blockers
-                .Where(b => string.Equals(b.State, "open", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-
-            var criteria = GitHubMarkdownSummary.CountAcceptanceCriteria(sub.Body);
-            aggregatedCriteriaTotal += criteria.Total;
-            aggregatedCriteriaCompleted += criteria.Completed;
-
-            var column = ClassifyColumn(sub.State, openBlockers, sub.Assignees, sub.Labels);
-            var ticket = new GitHubKanbanTicket(
-                Number: sub.Number,
-                Title: sub.Title,
-                State: sub.State,
-                Column: column,
-                Url: sub.Url,
-                Excerpt: GitHubMarkdownSummary.ExtractExcerpt(sub.Body),
-                Labels: sub.Labels,
-                Assignees: sub.Assignees,
-                OpenBlockers: openBlockers,
-                AllBlockers: sub.Blockers,
-                AcceptanceCriteria: criteria);
-
-            switch (column)
-            {
-                case "done":
-                    done.Add(ticket);
-                    break;
-                case "blocked":
-                    blocked.Add(ticket);
-                    break;
-                case "in-progress":
-                    inProgress.Add(ticket);
-                    break;
-                default:
-                    ready.Add(ticket);
-                    break;
-            }
+            return (false, null);
         }
 
-        var leadOwnCriteria = GitHubMarkdownSummary.CountAcceptanceCriteria(leadIssue.Body);
-        var effectiveLeadCriteria = leadOwnCriteria.Total > 0
-            ? leadOwnCriteria
-            : new GitHubAcceptanceCriteriaSummary(aggregatedCriteriaTotal, aggregatedCriteriaCompleted);
-
-        var totalSubIssues = Math.Max(leadIssue.TotalCount, parsedSubIssues.Count);
-        var completedSubIssues = done.Count;
-
-        var leadSummary = new GitHubLeadIssueSummary(
-            Number: leadIssue.Number,
-            Title: leadIssue.Title,
-            State: leadIssue.State,
-            Url: leadIssue.Url,
-            Excerpt: GitHubMarkdownSummary.ExtractExcerpt(leadIssue.Body, maxLength: 280),
-            Labels: leadIssue.Labels,
-            TotalSubIssues: totalSubIssues,
-            CompletedSubIssues: completedSubIssues,
-            AcceptanceCriteria: effectiveLeadCriteria);
-
-        var effectiveCandidates = EnsureLeadInCandidates(leadCandidates, leadSummary);
-
-        return new GitHubBoardResponse(
-            Repository: repoName,
-            RepositoryUrl: repoUrl,
-            LeadIssue: leadSummary,
-            LeadCandidates: effectiveCandidates,
-            Columns: new GitHubKanbanColumns(ready, blocked, inProgress, done));
+        var hasNextPage = pageInfo.TryGetProperty("hasNextPage", out var hasNextProp)
+            && hasNextProp.ValueKind == JsonValueKind.True;
+        return (hasNextPage, GetOptionalString(pageInfo, "endCursor"));
     }
 
-    private static IReadOnlyList<GitHubLeadCandidate> EnsureLeadInCandidates(
-        IReadOnlyList<GitHubLeadCandidate> discovered,
-        GitHubLeadIssueSummary activeLead)
-    {
-        if (discovered.Any(c => c.Number == activeLead.Number))
-        {
-            return discovered;
-        }
+    private static IReadOnlyList<string> ParseLabels(JsonElement issueElement) =>
+        EnumerateConnectionNodes(issueElement, "labels")
+            .Select(labelNode => GetOptionalString(labelNode, "name"))
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name!)
+            .ToArray();
 
-        return
-        [
-            new GitHubLeadCandidate(
-                activeLead.Number,
-                activeLead.Title,
-                activeLead.State,
-                activeLead.Url,
-                activeLead.TotalSubIssues,
-                activeLead.CompletedSubIssues),
-            .. discovered,
-        ];
-    }
+    private static IEnumerable<JsonElement> EnumerateConnectionNodes(JsonElement parent, string propertyName) =>
+        parent.TryGetProperty(propertyName, out var connection) && connection.ValueKind == JsonValueKind.Object
+            ? EnumerateNodesArray(connection)
+            : [];
 
-    private static string ClassifyColumn(
-        string state,
-        IReadOnlyList<GitHubBlockerRef> openBlockers,
-        IReadOnlyList<string> assignees,
-        IReadOnlyList<GitHubIssueLabel> labels)
-    {
-        if (string.Equals(state, "closed", StringComparison.OrdinalIgnoreCase))
-        {
-            return "done";
-        }
-
-        if (openBlockers.Count > 0)
-        {
-            return "blocked";
-        }
-
-        if (assignees.Count > 0 || labels.Any(l => InProgressLabelNames.Contains(l.Name.Trim())))
-        {
-            return "in-progress";
-        }
-
-        return "ready";
-    }
-
-    private static IReadOnlyList<GitHubIssueLabel> ParseLabels(JsonElement issueElement)
-    {
-        var labels = new List<GitHubIssueLabel>();
-        foreach (var labelNode in EnumerateConnectionNodes(issueElement, "labels"))
-        {
-            var name = GetOptionalString(labelNode, "name");
-            if (!string.IsNullOrWhiteSpace(name))
-            {
-                labels.Add(new GitHubIssueLabel(name, GetOptionalString(labelNode, "color")));
-            }
-        }
-
-        return labels;
-    }
-
-    private static IEnumerable<JsonElement> EnumerateConnectionNodes(JsonElement parent, string propertyName)
-    {
-        if (!parent.TryGetProperty(propertyName, out var connection) || connection.ValueKind != JsonValueKind.Object)
-        {
-            return [];
-        }
-
-        return EnumerateNodesArray(connection);
-    }
-
-    private static IEnumerable<JsonElement> EnumerateNodesArray(JsonElement connection)
-    {
-        if (!connection.TryGetProperty("nodes", out var nodes) || nodes.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        return nodes.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object).ToArray();
-    }
-
-    private static string NormalizeState(string? state) =>
-        string.Equals(state, "CLOSED", StringComparison.OrdinalIgnoreCase) ? "closed" : "open";
+    private static IEnumerable<JsonElement> EnumerateNodesArray(JsonElement connection) =>
+        connection.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
+            ? nodes.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object).ToArray()
+            : [];
 
     private static string? GetOptionalString(JsonElement element, string propertyName) =>
         element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
@@ -697,22 +538,6 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
     private static bool ContainsAny(string haystack, params string[] needles) =>
         needles.Any(needle => haystack.Contains(needle, StringComparison.OrdinalIgnoreCase));
 
-    private sealed record ParsedLeadIssue(
-        int Number,
-        string Title,
-        string State,
-        string? Url,
-        string Body,
-        IReadOnlyList<GitHubIssueLabel> Labels,
-        int TotalCount);
-
-    private sealed record ParsedSubIssue(
-        int Number,
-        string Title,
-        string State,
-        string? Url,
-        string Body,
-        IReadOnlyList<GitHubIssueLabel> Labels,
-        IReadOnlyList<string> Assignees,
-        IReadOnlyList<GitHubBlockerRef> Blockers);
+    private sealed record RepositoryLookup(JsonElement Element, string RepositoryName, GitHubCliError? Error);
+    private sealed record LeadDiscoveryResult(string? RepositoryName, IReadOnlyList<GitHubLeadCandidate>? Candidates, GitHubCliError? Error);
 }

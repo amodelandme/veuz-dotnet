@@ -18,6 +18,7 @@ interface SpecTicketsStageProps {
 /**
  * Stage 2 (Spec & Tickets): loads the live GitHub Lead Issue banner and 4-column Kanban board
  * and attaches any clicked ticket card as the active context chip in the bottom prompt bar.
+ * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
  */
 export function SpecTicketsStage({
   repoKey,
@@ -30,12 +31,6 @@ export function SpecTicketsStage({
   const [board, setBoard] = useState<GitHubBoardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSelectedLeadNumber(null);
-    setBoard(null);
-    setError(null);
-  }, [repoKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,14 +57,19 @@ export function SpecTicketsStage({
     };
   }, [repoKey, selectedLeadNumber, refreshCounter]);
 
+  const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
+
   const handleSelectTicket = useCallback(
     (ticket: GitHubKanbanTicket) => {
+      if (selectedTicketId === String(ticket.number)) {
+        onSelectContext(null);
+        return;
+      }
       onSelectContext(ticketToContextReference(ticket, board?.repository));
     },
-    [board?.repository, onSelectContext],
+    [board?.repository, onSelectContext, selectedTicketId],
   );
 
-  const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
   const activeLeadNumber = board?.leadIssue?.number ?? selectedLeadNumber;
   const leadCandidates = board?.leadCandidates ?? [];
 

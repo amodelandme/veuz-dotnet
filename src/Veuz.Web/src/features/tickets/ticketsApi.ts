@@ -1,11 +1,7 @@
+import { readErrorMessage } from '../../lib/http';
 import type { AgentContextReference } from '../session';
 
 export type GitHubKanbanColumnId = 'ready' | 'blocked' | 'in-progress' | 'done';
-
-export interface GitHubIssueLabel {
-  name: string;
-  color?: string | null;
-}
 
 export interface GitHubBlockerRef {
   number: number;
@@ -34,7 +30,7 @@ export interface GitHubLeadIssueSummary {
   state: string;
   url?: string | null;
   excerpt: string;
-  labels: GitHubIssueLabel[];
+  labels: string[];
   totalSubIssues: number;
   completedSubIssues: number;
   acceptanceCriteria: GitHubAcceptanceCriteriaSummary;
@@ -47,10 +43,9 @@ export interface GitHubKanbanTicket {
   column: GitHubKanbanColumnId;
   url?: string | null;
   excerpt: string;
-  labels: GitHubIssueLabel[];
+  labels: string[];
   assignees: string[];
   openBlockers: GitHubBlockerRef[];
-  allBlockers: GitHubBlockerRef[];
   acceptanceCriteria: GitHubAcceptanceCriteriaSummary;
 }
 
@@ -63,31 +58,49 @@ export interface GitHubKanbanColumns {
 
 export interface GitHubBoardResponse {
   repository: string;
-  repositoryUrl?: string | null;
   leadIssue: GitHubLeadIssueSummary | null;
   leadCandidates: GitHubLeadCandidate[];
   columns: GitHubKanbanColumns;
 }
 
-interface ProblemDetails {
-  title?: string;
-  detail?: string;
+export interface KanbanColumnMetadata {
+  id: GitHubKanbanColumnId;
+  key: keyof GitHubKanbanColumns;
+  title: string;
+  emptyMessage: string;
 }
 
-async function readErrorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await response.json()) as ProblemDetails;
-    if (body.detail) {
-      return body.title ? `${body.title} ${body.detail}` : body.detail;
-    }
-    if (body.title) {
-      return body.title;
-    }
-  } catch {
-    // Non-JSON response.
-  }
-  return `${fallback} (HTTP ${response.status}).`;
-}
+/** Single source of truth for Stage 2's four canonical Kanban columns. */
+export const KANBAN_COLUMNS: readonly KanbanColumnMetadata[] = [
+  {
+    id: 'ready',
+    key: 'ready',
+    title: 'Ready (Frontier)',
+    emptyMessage: 'No unblocked tickets ready on the frontier.',
+  },
+  {
+    id: 'blocked',
+    key: 'blocked',
+    title: 'Blocked',
+    emptyMessage: 'No blocked tickets.',
+  },
+  {
+    id: 'in-progress',
+    key: 'inProgress',
+    title: 'In Progress',
+    emptyMessage: 'No active tickets.',
+  },
+  {
+    id: 'done',
+    key: 'done',
+    title: 'Done',
+    emptyMessage: '0 tickets completed.',
+  },
+];
+
+const COLUMN_TITLE_BY_ID: ReadonlyMap<GitHubKanbanColumnId, string> = new Map(
+  KANBAN_COLUMNS.map((column) => [column.id, column.title]),
+);
 
 export async function fetchGitHubBoard(
   leadIssue?: number | null,
@@ -114,20 +127,14 @@ export function isSafeExternalUrl(url?: string | null): url is string {
   }
 }
 
-const COLUMN_STATUS_LABELS: Record<GitHubKanbanColumnId, string> = {
-  ready: 'Ready (Frontier)',
-  blocked: 'Blocked',
-  'in-progress': 'In Progress',
-  done: 'Done',
-};
-
 /** Converts a Stage 2 Kanban ticket into a typed context chip for the universal bottom prompt bar. */
 export function ticketToContextReference(
   ticket: GitHubKanbanTicket,
   repository?: string | null,
 ): AgentContextReference {
-  const summaryParts: string[] = [`Status: ${COLUMN_STATUS_LABELS[ticket.column] ?? ticket.column}`];
-  if (ticket.openBlockers.length > 0) {
+  const statusLabel = COLUMN_TITLE_BY_ID.get(ticket.column) ?? ticket.column;
+  const summaryParts: string[] = [`Status: ${statusLabel}`];
+  if (ticket.column === 'blocked' && ticket.openBlockers.length > 0) {
     summaryParts.push(`Blocked by ${ticket.openBlockers.map((b) => `#${b.number}`).join(', ')}`);
   }
   if (ticket.acceptanceCriteria.total > 0) {

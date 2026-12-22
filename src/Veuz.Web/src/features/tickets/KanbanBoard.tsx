@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import { TicketCard } from './TicketCard';
-import type { GitHubKanbanColumns, GitHubKanbanTicket } from './ticketsApi';
+import { KANBAN_COLUMNS, type GitHubKanbanColumns, type GitHubKanbanTicket } from './ticketsApi';
 
 interface KanbanBoardProps {
   columns: GitHubKanbanColumns;
@@ -8,54 +8,20 @@ interface KanbanBoardProps {
   onSelectTicket: (ticket: GitHubKanbanTicket) => void;
 }
 
-interface ColumnConfig {
-  key: keyof GitHubKanbanColumns;
-  title: string;
-  modifier: string;
-  emptyMessage: string;
-}
-
-const COLUMN_CONFIGS: readonly ColumnConfig[] = [
-  {
-    key: 'ready',
-    title: 'Ready (Frontier)',
-    modifier: 'ready',
-    emptyMessage: 'No unblocked tickets ready on the frontier.',
-  },
-  {
-    key: 'blocked',
-    title: 'Blocked',
-    modifier: 'blocked',
-    emptyMessage: 'No blocked tickets.',
-  },
-  {
-    key: 'inProgress',
-    title: 'In Progress',
-    modifier: 'in-progress',
-    emptyMessage: 'No active tickets.',
-  },
-  {
-    key: 'done',
-    title: 'Done',
-    modifier: 'done',
-    emptyMessage: '0 tickets completed.',
-  },
-];
-
 /** Renders Stage 2's 4-column Kanban board (Ready (Frontier), Blocked, In Progress, Done). */
 export function KanbanBoard({ columns, selectedTicketId, onSelectTicket }: KanbanBoardProps) {
   const baseId = useId();
 
   return (
     <div className="kanban-board">
-      {COLUMN_CONFIGS.map((config) => {
+      {KANBAN_COLUMNS.map((config) => {
         const tickets = columns[config.key];
         const headingId = `${baseId}-${config.key}`;
 
         return (
           <section
             key={config.key}
-            className={`panel kanban-column kanban-column--${config.modifier}`}
+            className={`panel kanban-column kanban-column--${config.id}`}
             aria-labelledby={headingId}
           >
             <header className="kanban-column__header">

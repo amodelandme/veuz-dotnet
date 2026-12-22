@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Veuz.Server.Cli;
 
 namespace Veuz.Server.AgentRunners;
 

@@ -1659,7 +1659,6 @@ body {
 
 /* Ticket card (layout-stable selection border, no glow) */
 .ticket-card {
-  container-type: inline-size;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-canvas);

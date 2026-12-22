@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using Veuz.Server.AgentRunners;
+using Veuz.Server.Cli;
 using Veuz.Server.Docs;
 using Veuz.Server.GitHub;
 using Veuz.Server.Sessions;

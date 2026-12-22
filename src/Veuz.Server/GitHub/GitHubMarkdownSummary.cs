@@ -35,22 +35,9 @@ internal static partial class GitHubMarkdownSummary
 
         var total = 0;
         var completed = 0;
-        var inFence = false;
 
-        foreach (var rawLine in markdown.Split('\n'))
+        foreach (var line in EnumerateUnfencedLines(markdown))
         {
-            var line = rawLine.TrimEnd('\r');
-            if (IsFenceLine(line))
-            {
-                inFence = !inFence;
-                continue;
-            }
-
-            if (inFence)
-            {
-                continue;
-            }
-
             var match = TaskCheckboxRegex().Match(line);
             if (!match.Success)
             {
@@ -58,8 +45,7 @@ internal static partial class GitHubMarkdownSummary
             }
 
             total++;
-            var state = match.Groups["state"].Value;
-            if (string.Equals(state, "x", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(match.Groups["state"].Value, "x", StringComparison.OrdinalIgnoreCase))
             {
                 completed++;
             }
@@ -75,24 +61,11 @@ internal static partial class GitHubMarkdownSummary
             return string.Empty;
         }
 
-        var inFence = false;
         var skippingSection = false;
         var paragraph = new StringBuilder();
 
-        foreach (var rawLine in markdown.Split('\n'))
+        foreach (var line in EnumerateUnfencedLines(markdown))
         {
-            var line = rawLine.TrimEnd('\r');
-            if (IsFenceLine(line))
-            {
-                inFence = !inFence;
-                continue;
-            }
-
-            if (inFence)
-            {
-                continue;
-            }
-
             var headingMatch = HeadingRegex().Match(line);
             if (headingMatch.Success)
             {
@@ -101,8 +74,7 @@ internal static partial class GitHubMarkdownSummary
                     break;
                 }
 
-                var headingText = headingMatch.Groups["heading"].Value.Trim();
-                skippingSection = IsBoilerplateHeading(headingText);
+                skippingSection = IsBoilerplateHeading(headingMatch.Groups["heading"].Value.Trim());
                 continue;
             }
 
@@ -112,17 +84,7 @@ internal static partial class GitHubMarkdownSummary
             }
 
             var trimmed = line.Trim();
-            if (trimmed.Length == 0)
-            {
-                if (paragraph.Length > 0)
-                {
-                    break;
-                }
-
-                continue;
-            }
-
-            if (TaskCheckboxRegex().IsMatch(line) || trimmed.StartsWith('>'))
+            if (trimmed.Length == 0 || TaskCheckboxRegex().IsMatch(line) || trimmed.StartsWith('>'))
             {
                 if (paragraph.Length > 0)
                 {
@@ -148,10 +110,24 @@ internal static partial class GitHubMarkdownSummary
         return result.Length <= maxLength ? result : $"{result[..maxLength].TrimEnd()}…";
     }
 
-    private static bool IsFenceLine(string line)
+    private static IEnumerable<string> EnumerateUnfencedLines(string markdown)
     {
-        var trimmed = line.TrimStart();
-        return trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal);
+        var inFence = false;
+        foreach (var rawLine in markdown.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            var trimmed = line.TrimStart();
+            if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal))
+            {
+                inFence = !inFence;
+                continue;
+            }
+
+            if (!inFence)
+            {
+                yield return line;
+            }
+        }
     }
 
     private static bool IsBoilerplateHeading(string heading) =>
