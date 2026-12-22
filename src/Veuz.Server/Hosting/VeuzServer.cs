@@ -9,6 +9,8 @@ namespace Veuz.Server.Hosting;
 
 internal static class VeuzServer
 {
+    private const string NoCacheHeaderValue = "no-cache, no-store, must-revalidate";
+
     public static WebApplicationBuilder AddVeuzServer(this WebApplicationBuilder builder)
     {
         builder.Services.AddOptions<VeuzOptions>().BindConfiguration(VeuzOptions.SectionName);
@@ -55,7 +57,7 @@ internal static class VeuzServer
                 }
                 else if (string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
                 {
-                    context.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                    context.Context.Response.Headers.CacheControl = NoCacheHeaderValue;
                 }
             },
         });
@@ -74,7 +76,7 @@ internal static class VeuzServer
             }
 
             context.Response.ContentType = "text/html; charset=utf-8";
-            context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            context.Response.Headers.CacheControl = NoCacheHeaderValue;
             await context.Response.SendFileAsync(indexFile, context.RequestAborted);
         });
 

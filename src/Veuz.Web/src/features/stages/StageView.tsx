@@ -8,7 +8,7 @@ export function StageView({ stage }: { stage: Stage }) {
         {stage.label}
       </h1>
       <p className="stage-view__summary">{stage.summary}</p>
-      <div className="panel stage-view__placeholder">This Stage’s workspace is not built yet.</div>
+      <div className="panel stage-view__placeholder">This Stage’s view is not built yet.</div>
     </section>
   );
 }

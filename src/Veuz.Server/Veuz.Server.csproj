@@ -28,6 +28,11 @@
           Outputs="$(MSBuildProjectDirectory)/wwwroot/index.html"
           Condition="'$(SkipWebBuild)' != 'true' And Exists('$(WebProjectDir)/node_modules')">
     <Exec Command="npm run build" WorkingDirectory="$(WebProjectDir)" />
+    <!-- Refresh evaluated Content items because Vite replaces fingerprinted asset filenames. -->
+    <ItemGroup>
+      <Content Remove="wwwroot/**" />
+      <Content Include="wwwroot/**" />
+    </ItemGroup>
   </Target>
 
 </Project>

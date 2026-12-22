@@ -92,6 +92,19 @@ public sealed class TargetRepoFileApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Rejects_circular_symlinks_instead_of_failing_with_500()
+    {
+        var linkA = Path.Combine(_repo.RootPath, "loop-a.txt");
+        var linkB = Path.Combine(_repo.RootPath, "loop-b.txt");
+        File.CreateSymbolicLink(linkA, linkB);
+        File.CreateSymbolicLink(linkB, linkA);
+
+        var response = await GetFile("loop-a.txt");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Returns_404_for_a_missing_file_inside_the_Target_Repo()
     {
         var response = await GetFile("does/not/exist.md");

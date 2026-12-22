@@ -40,7 +40,17 @@ public static class PathContainment
             return false;
         }
 
-        var canonicalPath = ResolveLinks(lexicalPath, depth: 0);
+        string canonicalPath;
+        try
+        {
+            canonicalPath = ResolveLinks(lexicalPath, depth: 0);
+        }
+        catch (IOException)
+        {
+            // Symlink loops (ELOOP / MaxLinkDepth) cannot be safely contained.
+            return false;
+        }
+
         if (!IsWithin(canonicalRoot, canonicalPath))
         {
             return false;

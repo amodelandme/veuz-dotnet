@@ -44,9 +44,9 @@ internal static class CliArgs
                 continue;
             }
 
-            if (arg == "--port" || arg.StartsWith("--port=", StringComparison.Ordinal))
+            if (arg.StartsWith("--port=", StringComparison.Ordinal) || arg == "--port")
             {
-                string? rawPort;
+                string rawPort;
                 if (arg.StartsWith("--port=", StringComparison.Ordinal))
                 {
                     rawPort = arg["--port=".Length..];

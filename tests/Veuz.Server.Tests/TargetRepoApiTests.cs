@@ -50,5 +50,16 @@ public sealed class TargetRepoApiTests : IDisposable
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
+    [Fact]
+    public async Task Launching_with_a_nonexistent_path_inside_a_repo_reports_no_Target_Repo()
+    {
+        await using var factory = new VeuzServerFactory(Path.Combine(_repo.RootPath, "does-not-exist"));
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/api/target-repo", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     private sealed record TargetRepoBody(string Name, string RootPath);
 }

@@ -35,6 +35,11 @@ public sealed record TargetRepo
     /// </summary>
     public static TargetRepo? Discover(string startPath)
     {
+        if (!Directory.Exists(startPath) && !File.Exists(startPath))
+        {
+            return null;
+        }
+
         var directory = new DirectoryInfo(PathContainment.Canonicalize(startPath));
         while (directory is not null)
         {
