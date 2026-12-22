@@ -56,7 +56,7 @@ public sealed class GitClient
         return true;
     }
 
-    private static async Task<GitCommandResult> RunAsync(
+    internal static async Task<GitCommandResult> RunAsync(
         IReadOnlyList<string> arguments,
         string? workingDirectory,
         CancellationToken ct)

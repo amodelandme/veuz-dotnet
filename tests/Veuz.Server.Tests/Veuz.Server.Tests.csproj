@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Build.Framework" Version="17.11.31" ExcludeAssets="runtime" PrivateAssets="all" />
     <ProjectReference Include="..\..\src\Veuz.Server\Veuz.Server.csproj" />
   </ItemGroup>
 

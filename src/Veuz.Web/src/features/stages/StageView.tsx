@@ -1,3 +1,4 @@
+import { CodeAnalysis } from '../analysis/CodeAnalysis';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocViewer } from '../docs';
 import {
@@ -140,6 +141,15 @@ export function StageView({
             flushDirtyRef={flushDirtyRef}
           />
         </div>
+      </section>
+    );
+  }
+
+  if (stage.id === 'code-analysis' && repoKey) {
+    return (
+      <section className="stage-view stage-view--fill" aria-labelledby="stage-code-analysis-title">
+        <StageHeader stage={stage} />
+        <CodeAnalysis key={repoKey} selectedContext={selectedContext} onSelectContext={onSelectContext} />
       </section>
     );
   }

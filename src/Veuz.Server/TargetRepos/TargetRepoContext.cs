@@ -11,6 +11,7 @@ public sealed record TargetRepoSnapshot(TargetRepo? Repo, SessionMetadata? Sessi
 /// </summary>
 public sealed class TargetRepoContext(TargetRepo? current = null, SessionMetadata? currentSession = null)
 {
+    internal event Action<TargetRepo>? Opened;
     private readonly Lock _gate = new();
     private TargetRepo? _current = current;
     private SessionMetadata? _currentSession = currentSession;
@@ -43,6 +44,7 @@ public sealed class TargetRepoContext(TargetRepo? current = null, SessionMetadat
         {
             _current = repo;
             _currentSession = session;
+            Opened?.Invoke(repo);
         }
     }
 

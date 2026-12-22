@@ -78,6 +78,7 @@ export function RepoPicker({ onRepoOpened, onClose }: RepoPickerProps) {
             </h2>
             <p className="repo-picker__subtitle">
               Choose a local git repository or clone one from a URL. Session state is stored outside the repo.
+              Only open trusted repositories. MSBuild and analyzers can run code during analysis.
             </p>
           </div>
           {onClose ? (
