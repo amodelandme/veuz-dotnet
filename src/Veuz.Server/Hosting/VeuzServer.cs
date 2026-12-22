@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using Veuz.Server.AgentRunners;
+using Veuz.Server.Cli;
 using Veuz.Server.Docs;
+using Veuz.Server.GitHub;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
 
@@ -52,6 +54,7 @@ internal static class VeuzServer
         builder.Services.AddSingleton<DocEditQueueStore>();
         builder.Services.AddSingleton<Stage1FeedbackQueue>();
         builder.Services.AddSingleton<ICliProcessRunner, ProcessCliRunner>();
+        builder.Services.AddSingleton<IGitHubIssuesClient, GitHubIssuesClient>();
         builder.Services.AddSingleton<IAgentRunner, CodexAgentRunner>();
         builder.Services.AddSingleton<IAgentRunner, GeminiAgentRunner>();
 
@@ -97,6 +100,7 @@ internal static class VeuzServer
         app.MapDocEndpoints();
         app.MapDocCommentEndpoints();
         app.MapAgentRunnerEndpoints();
+        app.MapGitHubEndpoints();
 
         // Keep unknown API paths returning 404 instead of falling through to index.html.
         app.MapFallback("/api/{**rest}", () => Results.NotFound());

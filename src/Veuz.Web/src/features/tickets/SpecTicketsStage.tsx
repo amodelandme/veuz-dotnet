@@ -1,0 +1,161 @@
+import { useCallback, useEffect, useId, useState } from 'react';
+import type { AgentContextReference } from '../session';
+import { KanbanBoard } from './KanbanBoard';
+import { LeadIssueBanner } from './LeadIssueBanner';
+import {
+  fetchGitHubBoard,
+  ticketToContextReference,
+  type GitHubBoardResponse,
+  type GitHubKanbanTicket,
+} from './ticketsApi';
+
+interface SpecTicketsStageProps {
+  repoKey: string;
+  selectedContext: AgentContextReference | null;
+  onSelectContext: (context: AgentContextReference | null) => void;
+}
+
+/**
+ * Stage 2 (Spec & Tickets): loads the live GitHub Lead Issue banner and 4-column Kanban board
+ * and attaches any clicked ticket card as the active context chip in the bottom prompt bar.
+ * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
+ */
+export function SpecTicketsStage({
+  repoKey,
+  selectedContext,
+  onSelectContext,
+}: SpecTicketsStageProps) {
+  const leadSelectId = useId();
+  const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(null);
+  const [refreshCounter, setRefreshCounter] = useState(0);
+  const [board, setBoard] = useState<GitHubBoardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    fetchGitHubBoard(selectedLeadNumber, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setBoard(data);
+          setLoading(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setError(err instanceof Error ? err.message : 'Failed to load GitHub Issues board.');
+        setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [repoKey, selectedLeadNumber, refreshCounter]);
+
+  const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
+
+  const handleSelectTicket = useCallback(
+    (ticket: GitHubKanbanTicket) => {
+      if (selectedTicketId === String(ticket.number)) {
+        onSelectContext(null);
+        return;
+      }
+      onSelectContext(ticketToContextReference(ticket, board?.repository));
+    },
+    [board?.repository, onSelectContext, selectedTicketId],
+  );
+
+  const activeLeadNumber = board?.leadIssue?.number ?? selectedLeadNumber;
+  const leadCandidates = board?.leadCandidates ?? [];
+
+  return (
+    <div className="stage2-shell">
+      <div className="stage2-toolbar">
+        <div className="stage2-toolbar__meta">
+          {board?.repository ? (
+            <span className="badge">GitHub: {board.repository}</span>
+          ) : null}
+          {board?.leadIssue ? (
+            <span className="badge">
+              1 Lead · {board.leadIssue.totalSubIssues} Sub-tickets
+            </span>
+          ) : null}
+        </div>
+
+        <div className="stage2-toolbar__actions">
+          {leadCandidates.length > 1 ? (
+            <label className="stage2-lead-picker" htmlFor={leadSelectId}>
+              <span className="stage2-lead-picker__label">Lead Issue</span>
+              <select
+                id={leadSelectId}
+                className="stage2-lead-picker__select"
+                value={activeLeadNumber ? String(activeLeadNumber) : ''}
+                disabled={loading}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isInteger(next) && next > 0) {
+                    setSelectedLeadNumber(next);
+                  }
+                }}
+              >
+                {leadCandidates.map((candidate) => (
+                  <option key={candidate.number} value={String(candidate.number)}>
+                    #{candidate.number}: {candidate.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
+          <button
+            type="button"
+            className="button button--compact"
+            disabled={loading}
+            onClick={() => setRefreshCounter((prev) => prev + 1)}
+          >
+            {loading ? 'Syncing…' : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {error ? (
+        <div className="panel stage2-status" role="alert">
+          <p className="stage2-status__error">{error}</p>
+          <button
+            type="button"
+            className="button button--compact"
+            onClick={() => setRefreshCounter((prev) => prev + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : loading && !board ? (
+        <div className="panel stage2-status" role="status">
+          Loading GitHub Issues board…
+        </div>
+      ) : board && !board.leadIssue ? (
+        <div className="panel stage2-status">
+          <p className="stage2-status__title">No Lead Issue with sub-issues found</p>
+          <p className="stage2-status__hint">
+            Create a parent GitHub issue with sub-issues in {board.repository} to populate the
+            Stage 2 Kanban board.
+          </p>
+        </div>
+      ) : board && board.leadIssue ? (
+        <>
+          <LeadIssueBanner leadIssue={board.leadIssue} />
+          <KanbanBoard
+            columns={board.columns}
+            selectedTicketId={selectedTicketId}
+            onSelectTicket={handleSelectTicket}
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}

@@ -114,31 +114,3 @@ public interface IAgentRunner
 
     IAsyncEnumerable<AgentRunnerEvent> RunTurnAsync(AgentTurnRequest request, CancellationToken ct);
 }
-
-/// <summary>
-/// Describes an external CLI process launch. Arguments are always passed individually
-/// (mirroring <see cref="System.Diagnostics.ProcessStartInfo.ArgumentList"/>), never via a shell.
-/// </summary>
-public sealed record CliProcessInvocation(
-    string Executable,
-    IReadOnlyList<string> Arguments,
-    string WorkingDirectory,
-    IReadOnlyDictionary<string, string?> EnvironmentVariables,
-    string? StandardInput = null);
-
-/// <summary>Running external CLI process handle.</summary>
-public interface ICliProcessHandle : IAsyncDisposable
-{
-    IAsyncEnumerable<string> ReadStandardOutputLinesAsync(CancellationToken ct);
-    Task<string> ReadStandardErrorAsync(CancellationToken ct);
-    Task<int> WaitForExitAsync(CancellationToken ct);
-}
-
-/// <summary>
-/// Narrow process-spawning seam substituted in tests to run <c>codex</c> and <c>gemini</c>
-/// adapters deterministically offline.
-/// </summary>
-public interface ICliProcessRunner
-{
-    ICliProcessHandle Start(CliProcessInvocation invocation);
-}
