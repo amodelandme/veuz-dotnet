@@ -1,4 +1,4 @@
-# viz-dotnet
+# veuz-dotnet
 
 A local .NET 10+ visual agentic workflow workbench with a React + Vite UI compiled into `wwwroot/`.
 
@@ -11,7 +11,7 @@ A local .NET 10+ visual agentic workflow workbench with a React + Vite UI compil
 ## Architecture & Boundaries
 
 - Follow `GLOSSARY.md` vocabulary and `docs/adr/` decisions; flag any conflict before overriding.
-- **Zero target-repo clutter:** Never write `viz-dotnet` session state, skill folders, or Node/React artifacts into a **Target Repo**.
+- **Zero target-repo clutter:** Never write `veuz-dotnet` session state, skill folders, or Node/React artifacts into a **Target Repo**.
 - **Thin frontend, smart backend:** Keep repo I/O, git, `gh`, Roslyn analysis, and **Agent Runner** orchestration in `.NET`. React renders state and dispatches user actions.
 
 ## .NET Standards
@@ -44,7 +44,7 @@ Visual references for the 5 stages live in `docs/` (`03` and `04` are the canoni
 
 ### Issue tracker
 
-Issues and specs are tracked as GitHub Issues in `amodelandme/viz-dotnet` via `gh`. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked as GitHub Issues in `amodelandme/veuz-dotnet` via `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

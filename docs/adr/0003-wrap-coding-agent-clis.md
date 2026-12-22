@@ -1,6 +1,6 @@
 # Wrap Existing Coding-Agent CLIs
 
-`viz-dotnet` will run AI coding work by wrapping existing coding-agent CLIs (starting with Codex and Gemini CLI) behind an internal adapter boundary, passing bundled skills and MCP configuration to the CLI and streaming structured output into the UI.
+`veuz-dotnet` will run AI coding work by wrapping existing coding-agent CLIs (starting with Codex and Gemini CLI) behind an internal adapter boundary, passing bundled skills and MCP configuration to the CLI and streaming structured output into the UI.
 
 ## Considered Options
 

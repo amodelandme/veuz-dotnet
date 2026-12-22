@@ -1,6 +1,6 @@
 # React + Vite Frontend Compiled into wwwroot
 
-We will build the `viz-dotnet` UI with React and Vite, compiled into static assets inside the .NET server's `wwwroot/` folder. At runtime, `viz-dotnet` remains a single self-contained .NET tool with no Node.js dependency and zero impact on target repositories.
+We will build the `veuz-dotnet` UI with React and Vite, compiled into static assets inside the .NET server's `wwwroot/` folder. At runtime, `veuz-dotnet` remains a single self-contained .NET tool with no Node.js dependency and zero impact on target repositories.
 
 ## Considered Options
 

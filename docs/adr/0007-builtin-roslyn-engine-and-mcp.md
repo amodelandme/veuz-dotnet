@@ -1,6 +1,6 @@
 # Built-In Roslyn Analysis Engine and MCP Server
 
-`viz-dotnet` will ship a built-in Roslyn analysis library (`MSBuildWorkspace` / semantic model) that both powers the **Code Analysis** UI directly and exposes the same analysis tools over MCP to the active **Agent Runner**. For v1, architecture boundary checks will use explicit project/namespace dependency rules rather than parsing freeform ADR prose, with richer Roslyn rules added iteratively.
+`veuz-dotnet` will ship a built-in Roslyn analysis library (`MSBuildWorkspace` / semantic model) that both powers the **Code Analysis** UI directly and exposes the same analysis tools over MCP to the active **Agent Runner**. For v1, architecture boundary checks will use explicit project/namespace dependency rules rather than parsing freeform ADR prose, with richer Roslyn rules added iteratively.
 
 ## Considered Options
 

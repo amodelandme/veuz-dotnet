@@ -1,6 +1,6 @@
 # Local .NET Server for the Workflow UI
 
-We will run `viz-dotnet` as a local .NET web server (`localhost`) rather than a zero-server static HTML file. This lets the app read and write repo files directly, push live updates to the browser without manual refreshes, and avoid browser folder-picker permissions and copy-paste handoffs.
+We will run `veuz-dotnet` as a local .NET web server (`localhost`) rather than a zero-server static HTML file. This lets the app read and write repo files directly, push live updates to the browser without manual refreshes, and avoid browser folder-picker permissions and copy-paste handoffs.
 
 ## Considered Options
 

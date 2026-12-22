@@ -1,11 +1,11 @@
-# viz-dotnet
+# veuz-dotnet
 
 A visual agentic coding workbench that turns terminal-based engineering workflows into an interactive browser interface for any repository, with first-class support for C#/.NET 10+.
 
 ## Language
 
 **Target Repo**:
-The local git repository that `viz-dotnet` is opened against for a **Session**.
+The local git repository that `veuz-dotnet` is opened against for a **Session**.
 _Avoid_: Project, workspace, codebase
 
 **Session**:
@@ -13,7 +13,7 @@ A single feature or task workflow run against a **Target Repo**, tracking its co
 _Avoid_: Run, thread, workspace
 
 **Agent Runner**:
-An external coding-agent CLI (such as Codex or Gemini CLI) that `viz-dotnet` invokes to execute workflow **Skills** against a **Target Repo**.
+An external coding-agent CLI (such as Codex or Gemini CLI) that `veuz-dotnet` invokes to execute workflow **Skills** against a **Target Repo**.
 _Avoid_: Provider, engine, backend
 
 **Stage**:
@@ -21,7 +21,7 @@ One of the five non-linear views in the workflow sidebar (`Grill & ADR`, `Spec &
 _Avoid_: Step, phase, tab
 
 **Skill**:
-A reusable prompt-and-procedure bundle shipped with `viz-dotnet` (for C#/.NET 10+ or other languages) that guides an **Agent Runner** through a specific engineering task.
+A reusable prompt-and-procedure bundle shipped with `veuz-dotnet` (for C#/.NET 10+ or other languages) that guides an **Agent Runner** through a specific engineering task.
 _Avoid_: Workflow file, macro, prompt template
 
 **Code Analyzer**:
