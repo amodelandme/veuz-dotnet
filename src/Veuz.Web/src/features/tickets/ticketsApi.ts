@@ -159,6 +159,8 @@ export const TRIAGE_LABELS = [
   'needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'wontfix',
 ] as const;
 
+export type TriageLabel = (typeof TRIAGE_LABELS)[number];
+
 export interface TriageIssue {
   number: number;
   title: string;
@@ -181,7 +183,7 @@ export async function fetchTriage(label: string, cursor: string, signal: AbortSi
   return response.json();
 }
 
-export async function updateTriage(repository: string, number: number, label: string): Promise<void> {
+export async function updateTriage(repository: string, number: number, label: TriageLabel): Promise<void> {
   const response = await fetch(`/api/github/triage/${number}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

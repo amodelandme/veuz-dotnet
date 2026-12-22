@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SafeMarkdown } from '../docs/SafeMarkdown';
 import type { AgentContextReference } from '../session';
-import { fetchTriage, TRIAGE_LABELS, updateTriage, type TriagePage } from './ticketsApi';
+import { fetchTriage, TRIAGE_LABELS, updateTriage, type TriageLabel, type TriagePage } from './ticketsApi';
 
 interface TriageProps {
   selectedTicketId: string | null;
@@ -15,10 +15,11 @@ export function TriageView({ selectedTicketId, onSelectContext }: TriageProps) {
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  const [label, setLabel] = useState('');
+  const [label, setLabel] = useState<TriageLabel>();
   const [saving, setSaving] = useState(false);
 
   async function applyLabel(repository: string, number: number) {
+    if (!label) return;
     setSaving(true);
     setError(null);
     try {
@@ -76,7 +77,7 @@ export function TriageView({ selectedTicketId, onSelectContext }: TriageProps) {
           <article className="panel triage-issue" key={id}>
             <button className="triage-title" disabled={saving} aria-expanded={open} aria-pressed={attached}
               onClick={() => {
-                setLabel('');
+                setLabel(undefined);
                 setExpanded(open ? null : issue.number);
                 onSelectContext(open && attached ? null : {
                   kind: 'ticket', id, label: `#${id}: ${issue.title}`,
@@ -92,7 +93,9 @@ export function TriageView({ selectedTicketId, onSelectContext }: TriageProps) {
                   <label className="stage2-lead-picker">
                     Triage label
                     <select className="stage2-lead-picker__select" disabled={saving}
-                      value={label} onChange={event => setLabel(event.target.value)}>
+                      value={label ?? ''} onChange={event =>
+                        setLabel(TRIAGE_LABELS.find(name => name === event.target.value))
+                      }>
                       <option value="" disabled>Choose a label</option>
                       {TRIAGE_LABELS.map(name => <option key={name}>{name}</option>)}
                     </select>

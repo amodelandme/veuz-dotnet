@@ -14,27 +14,32 @@ public sealed class GitHubTriageApiTests : IDisposable
 
     public void Dispose() => _repo.Dispose();
 
-    [Fact]
-    public async Task Lists_open_issues_by_triage_label_with_markdown_and_repository()
+    [Theory]
+    [InlineData("needs-triage")]
+    [InlineData("needs-info")]
+    [InlineData("ready-for-agent")]
+    [InlineData("ready-for-human")]
+    [InlineData("wontfix")]
+    public async Task Lists_open_issues_by_triage_label_with_markdown_and_repository(string label)
     {
         var cli = new FakeCliProcessRunner(["""
             {"data":{"repository":{"nameWithOwner":"acme/app","issues":{
               "nodes":[{"number":42,"title":"Crash","body":"**Steps**","labels":{"nodes":[{"name":"needs-info"}]}}],
               "pageInfo":{"hasNextPage":true,"endCursor":"next"}
             }}}}
-            """]);
+            """.Replace("needs-info", label, StringComparison.Ordinal)]);
         await using var factory = CreateFactory(cli);
         using var client = factory.CreateClient();
-        var result = await client.GetFromJsonAsync<JsonElement>("/api/github/triage?label=needs-info", TestContext.Current.CancellationToken);
+        var result = await client.GetFromJsonAsync<JsonElement>($"/api/github/triage?label={label}", TestContext.Current.CancellationToken);
         Assert.Equal("acme/app", result.GetProperty("repository").GetString());
         Assert.Equal("next", result.GetProperty("nextCursor").GetString());
         var issue = Assert.Single(result.GetProperty("issues").EnumerateArray());
         Assert.Equal("**Steps**", issue.GetProperty("body").GetString());
-        Assert.Equal("needs-info", issue.GetProperty("labels")[0].GetString());
+        Assert.Equal(label, issue.GetProperty("labels")[0].GetString());
         var call = Assert.Single(cli.Invocations);
         Assert.Equal("gh", call.Executable);
         Assert.Equal(_repo.RootPath, call.WorkingDirectory);
-        Assert.Contains("label[]=needs-info", call.Arguments);
+        Assert.Contains($"label[]={label}", call.Arguments);
         Assert.Contains(call.Arguments, arg => arg.Contains("states:OPEN") && arg.Contains("labels:$label"));
     }
 

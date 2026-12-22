@@ -350,7 +350,11 @@ it('filters Triage independently of a lead, renders safe Markdown and attaches i
   render(<SpecTicketsStage repoKey="app" selectedContext={null} onSelectContext={select} />);
   await user.click(screen.getByRole('button', { name: 'Triage' }));
   await screen.findByText(/No open issues/);
-  await user.selectOptions(screen.getByLabelText('Filter by label'), 'needs-info');
+  const filter = screen.getByLabelText('Filter by label');
+  expect(within(filter).getAllByRole('option').map(option => option.textContent)).toEqual([
+    'All open issues', 'needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'wontfix',
+  ]);
+  await user.selectOptions(filter, 'needs-info');
   await user.click(await screen.findByRole('button', { name: /#42.*Crash/ }));
   expect(screen.getByText('Steps').tagName).toBe('STRONG');
   expect(screen.queryByRole('link', { name: 'bad' })).toBeNull();
