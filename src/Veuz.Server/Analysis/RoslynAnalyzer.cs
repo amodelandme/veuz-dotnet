@@ -11,7 +11,14 @@ using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed partial class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : ICodeAnalyzer
+internal interface IRoslynAnalyzer : ICodeAnalyzer
+{
+    Task<bool> HasProjectsAsync(TargetRepo repo, CancellationToken ct = default);
+    Task<CallGraph> CallGraphAsync(TargetRepo repo, string symbol, CancellationToken ct = default);
+    Task<BoundaryResult> CheckBoundariesAsync(TargetRepo repo, IReadOnlyList<BoundaryRule> rules, CancellationToken ct = default);
+}
+
+internal sealed partial class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : IRoslynAnalyzer
 {
     // Register before any method referencing MSBuild types is JIT compiled.
     private static readonly Lazy<bool> Sdk = new(() =>
@@ -20,9 +27,12 @@ internal sealed partial class RoslynAnalyzer(GitClient git, ICliProcessRunner ru
         return true;
     });
 
-    internal static async Task<HashSet<string>> ProjectsAsync(TargetRepo repo, GitClient git, CancellationToken ct)
+    public async Task<bool> HasProjectsAsync(TargetRepo repo, CancellationToken ct = default) =>
+        (await ProjectsAsync(repo, ct)).Count > 0;
+
+    private async Task<HashSet<string>> ProjectsAsync(TargetRepo repo, CancellationToken ct = default)
     {
-        var files = await git.ListFilesAsync(repo.RootPath, "*.csproj", includeTracked: true, ct);
+        var files = await git.ListFilesAsync(repo.RootPath, ":(icase)*.csproj", includeTracked: true, ct);
         var projects = new HashSet<string>();
         foreach (var file in files)
         {
@@ -34,7 +44,7 @@ internal sealed partial class RoslynAnalyzer(GitClient git, ICliProcessRunner ru
     public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
     {
         var diff = new AnalysisDiff(repo, git);
-        var projects = await ProjectsAsync(repo, git, ct);
+        var projects = await ProjectsAsync(repo, ct);
         if (projects.Count == 0) return null;
 
         await diff.LoadAsync(ct);
@@ -96,14 +106,14 @@ internal sealed partial class RoslynAnalyzer(GitClient git, ICliProcessRunner ru
         }
     }
 
-    private IAsyncEnumerable<Project> OpenProjectsAsync(TargetRepo repo, HashSet<string> projects, CancellationToken ct)
+    private IAsyncEnumerable<Project> OpenProjectsAsync(TargetRepo repo, HashSet<string> projects, CancellationToken ct = default)
     {
         _ = Sdk.Value;
         return LoadProjectsAsync(repo, projects, ct);
     }
 
     private async IAsyncEnumerable<Project> LoadProjectsAsync(
-        TargetRepo repo, HashSet<string> projects, [EnumeratorCancellation] CancellationToken ct)
+        TargetRepo repo, HashSet<string> projects, [EnumeratorCancellation] CancellationToken ct = default)
     {
         await ProjectInputs.ValidateAsync(repo, projects, runner, ct);
         using var workspace = MSBuildWorkspace.Create();

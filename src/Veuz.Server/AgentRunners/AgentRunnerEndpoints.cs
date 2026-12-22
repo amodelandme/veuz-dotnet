@@ -29,7 +29,7 @@ internal static class AgentRunnerEndpoints
         group.MapPost("/stream", async (
             StartAgentRunRequest request,
             HttpContext http,
-            GitClient git,
+            IRoslynAnalyzer roslyn,
             TargetRepoContext targetRepoContext,
             SessionStore sessionStore,
             Stage1FeedbackQueue feedbackQueue,
@@ -82,7 +82,7 @@ internal static class AgentRunnerEndpoints
             }
 
             var mcpServers = options.Value.McpServers.ToList();
-            if ((await RoslynAnalyzer.ProjectsAsync(repo, git, ct)).Count > 0)
+            if (await roslyn.HasProjectsAsync(repo, ct))
             {
                 var name = "roslyn";
                 while (mcpServers.Any(s => s.Name == name)) name = "veuz-" + name;

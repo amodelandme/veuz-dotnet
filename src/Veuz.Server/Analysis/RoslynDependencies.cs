@@ -1,16 +1,20 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed record BoundaryRule(string Id, string Kind, string From, string To);
+[JsonConverter(typeof(WireEnum<BoundaryKind>))]
+internal enum BoundaryKind { Project = 1, Namespace }
+
+internal sealed record BoundaryRule(string Id, BoundaryKind Kind, string From, string To);
 internal sealed record BoundaryViolation(string RuleId, string Symbol, string SourceLocation);
-internal sealed record BoundaryResult(BoundaryViolation[] Violations);
+internal sealed record BoundaryResult(IReadOnlyList<BoundaryViolation> Violations);
 
 internal sealed record CallEdge(string Caller, string Callee, string SourceLocation);
-internal sealed record CallGraph(CallEdge[] Incoming, CallEdge[] Outgoing)
+internal sealed record CallGraph(IReadOnlyList<CallEdge> Incoming, IReadOnlyList<CallEdge> Outgoing)
 {
     public int IncomingCoupling => Incoming.Select(e => e.Caller).Distinct().Count();
     public int OutgoingCoupling => Outgoing.Select(e => e.Callee).Distinct().Count();
@@ -18,13 +22,15 @@ internal sealed record CallGraph(CallEdge[] Incoming, CallEdge[] Outgoing)
 
 internal sealed partial class RoslynAnalyzer
 {
-    public async Task<CallGraph> CallGraphAsync(TargetRepo repo, string symbol, CancellationToken ct)
+    public async Task<CallGraph> CallGraphAsync(TargetRepo repo, string symbol, CancellationToken ct = default)
     {
         var incoming = new List<CallEdge>();
         var outgoing = new List<CallEdge>();
-        await foreach (var (_, model, root) in DocumentsAsync(repo, ct))
+        var projects = await ProjectsAsync(repo, ct);
+        await foreach (var project in OpenProjectsAsync(repo, projects, ct))
+        await foreach (var (model, root) in DocumentsAsync(project, ct))
         {
-            foreach (var node in root.DescendantNodes().Where(n => n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax))
+            foreach (var node in root.DescendantNodes().Where(n => n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax or ConstructorInitializerSyntax))
             {
                 ct.ThrowIfCancellationRequested();
                 if (model.GetSymbolInfo(node, ct).Symbol is not IMethodSymbol target
@@ -38,15 +44,20 @@ internal sealed partial class RoslynAnalyzer
         return new([.. incoming], [.. outgoing]);
     }
 
-    public async Task<BoundaryResult> CheckBoundariesAsync(TargetRepo repo, BoundaryRule[] rules, CancellationToken ct)
+    public async Task<BoundaryResult> CheckBoundariesAsync(TargetRepo repo, IReadOnlyList<BoundaryRule> rules, CancellationToken ct = default)
     {
-        if (rules is not { Length: > 0 } || rules.Any(r => r is null || r.Kind is not ("project" or "namespace")
-            || string.IsNullOrWhiteSpace(r.Id) || string.IsNullOrWhiteSpace(r.From) || string.IsNullOrWhiteSpace(r.To)))
-            throw new ArgumentException("Specify id, kind (project or namespace), from and to for every rule.");
-
         var violations = new List<BoundaryViolation>();
-        await foreach (var (project, model, root) in DocumentsAsync(repo, ct))
+        var projects = await ProjectsAsync(repo, ct);
+        await foreach (var project in OpenProjectsAsync(repo, projects, ct))
         {
+            foreach (var rule in rules.Where(r => r.Kind == BoundaryKind.Project && r.From == project.Name))
+            {
+                if (project.ProjectReferences.Any(r => project.Solution.GetProject(r.ProjectId)?.Name == rule.To)
+                    && project.FilePath is { } path)
+                    violations.Add(new(rule.Id, rule.To, repo.ToRelativePath(path)));
+            }
+
+            await foreach (var (model, root) in DocumentsAsync(project, ct))
             foreach (var name in root.DescendantNodes().OfType<SimpleNameSyntax>())
             {
                 ct.ThrowIfCancellationRequested();
@@ -56,7 +67,7 @@ internal sealed partial class RoslynAnalyzer
                 var source = model.GetEnclosingSymbol(name.SpanStart, ct);
                 foreach (var rule in rules)
                 {
-                    var matches = rule.Kind == "project"
+                    var matches = rule.Kind == BoundaryKind.Project
                         ? project.Name == rule.From && target.ContainingAssembly is { } assembly
                             && project.Solution.GetProject(assembly, ct)?.Name == rule.To
                         : InNamespace(source?.ContainingNamespace, rule.From) && InNamespace(target.ContainingNamespace, rule.To);
@@ -71,17 +82,13 @@ internal sealed partial class RoslynAnalyzer
     private static bool InNamespace(INamespaceSymbol? symbol, string prefix) =>
         symbol?.ToDisplayString() is { } name && (name == prefix || name.StartsWith(prefix + ".", StringComparison.Ordinal));
 
-    private async IAsyncEnumerable<(Project Project, SemanticModel Model, SyntaxNode Root)> DocumentsAsync(
-        TargetRepo repo, [EnumeratorCancellation] CancellationToken ct)
+    private static async IAsyncEnumerable<(SemanticModel Model, SyntaxNode Root)> DocumentsAsync(
+        Project project, [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var projects = await ProjectsAsync(repo, git, ct);
-        await foreach (var project in OpenProjectsAsync(repo, projects, ct))
+        foreach (var document in project.Documents)
         {
-            foreach (var document in project.Documents)
-            {
-                if (await document.GetSemanticModelAsync(ct) is { } model)
-                    yield return (project, model, await model.SyntaxTree.GetRootAsync(ct));
-            }
+            if (await document.GetSemanticModelAsync(ct) is { } model)
+                yield return (model, await model.SyntaxTree.GetRootAsync(ct));
         }
     }
 

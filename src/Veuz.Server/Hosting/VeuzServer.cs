@@ -51,8 +51,8 @@ internal static class VeuzServer
         });
         builder.Services.AddSingleton<GitClient>();
         builder.Services.AddSingleton<CodeAnalysis>();
-        builder.Services.AddSingleton<RoslynAnalyzer>();
-        builder.Services.AddSingleton<ICodeAnalyzer>(sp => sp.GetRequiredService<RoslynAnalyzer>());
+        builder.Services.AddSingleton<IRoslynAnalyzer, RoslynAnalyzer>();
+        builder.Services.AddSingleton<ICodeAnalyzer>(sp => sp.GetRequiredService<IRoslynAnalyzer>());
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddMcpServer()
             .WithHttpTransport(o => o.SessionMode = ModelContextProtocol.AspNetCore.HttpServerSessionMode.Stateless)

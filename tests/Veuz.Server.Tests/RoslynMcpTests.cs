@@ -1,5 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using Veuz.Server.Cli;
@@ -32,7 +34,9 @@ public sealed class RoslynMcpTests
         repo.CommitAll("Baseline");
         repo.WriteFile("New.cs", """
             namespace App {
-                public class Caller {
+                public class Parent { public Parent(int i) {} }
+                public class Caller : Parent {
+                    public Caller() : base(42) {}
                     public void Run() { Data.Store.Save(); }
                     private void Forgotten() { int value = "oops"; }
                 }
@@ -41,8 +45,15 @@ public sealed class RoslynMcpTests
         var cli = new RunnerSpy();
         await using var factory = new VeuzServerFactory(repo.RootPath,
             configureServices: services => services.AddSingleton<ICliProcessRunner>(cli));
-        using var client = factory.CreateClient();
+        factory.UseKestrel();
+        factory.StartServer();
+        var addresses = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!;
+        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
+        {
+            BaseAddress = new Uri(Assert.Single(addresses.Addresses)),
+        };
         await RunAsync(client, "codex");
+        Assert.Equal(client.BaseAddress.Port, new Uri(cli.Url!).Port);
         await using var mcp = await McpClient.CreateAsync(
             new HttpClientTransport(new() { Endpoint = new Uri(cli.Url!) }, client), cancellationToken: Ct);
         var tools = await mcp.ListToolsAsync(cancellationToken: Ct);
@@ -52,6 +63,7 @@ public sealed class RoslynMcpTests
         Assert.Contains(findings, f => f.GetProperty("code").GetString() == "CS0029");
         Assert.DoesNotContain(findings, f => f.GetProperty("code").GetString() == "CS0246");
 
+        Assert.Contains(tools, t => t.Name == "unused_symbols");
         var unused = await Call("unused_symbols");
         Assert.Contains("Forgotten", unused.ToString());
         Assert.DoesNotContain("CS0029", unused.ToString());
@@ -63,6 +75,9 @@ public sealed class RoslynMcpTests
         Assert.Equal("Data.Store.Save()", graph.GetProperty("outgoing")[0].GetProperty("callee").GetString());
         var reverse = await Call("call_graph", new() { ["symbol"] = "Data.Store.Save()" });
         Assert.Equal(1, reverse.GetProperty("incomingCoupling").GetInt32());
+
+        var constructor = await Call("call_graph", new() { ["symbol"] = "App.Parent.Parent(int)" });
+        Assert.Equal(1, constructor.GetProperty("incomingCoupling").GetInt32());
 
         Assert.Contains(tools, t => t.Name == "boundary_violations");
         var checks = await Call("boundary_violations", new()
@@ -77,7 +92,11 @@ public sealed class RoslynMcpTests
         var violations = checks.GetProperty("violations").EnumerateArray().ToArray();
         Assert.NotEmpty(violations);
         Assert.Equal(["no-data", "no-project"], violations.Select(v => v.GetProperty("ruleId").GetString()).Distinct().Order());
-        Assert.StartsWith("New.cs:3:", violations[0].GetProperty("sourceLocation").GetString());
+        Assert.Contains(violations, v => v.GetProperty("sourceLocation").GetString()!.StartsWith("New.cs:5:", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.GetProperty("sourceLocation").GetString() == "Tiny.csproj");
+        var invalid = await mcp.CallToolAsync("boundary_violations",
+            new Dictionary<string, object?> { ["rules"] = Array.Empty<object>() }, cancellationToken: Ct);
+        Assert.True(invalid.IsError);
 
         using var next = TempGitRepo.Create();
         WriteProject(next);
