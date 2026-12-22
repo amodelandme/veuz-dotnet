@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { fetchTargetRepo, type TargetRepo } from './targetRepoApi';
 
 export type TargetRepoState =
@@ -6,8 +6,8 @@ export type TargetRepoState =
   | { status: 'ready'; repo: TargetRepo | null }
   | { status: 'error'; message: string };
 
-/** Loads the Target Repo once on mount; aborts the request if the component unmounts. */
-export function useTargetRepo(): TargetRepoState {
+/** Loads the Target Repo once on mount and exposes a setter when the user switches repos. */
+export function useTargetRepo(): { state: TargetRepoState; setRepo: (repo: TargetRepo) => void } {
   const [state, setState] = useState<TargetRepoState>({ status: 'loading' });
 
   useEffect(() => {
@@ -23,5 +23,9 @@ export function useTargetRepo(): TargetRepoState {
     return () => controller.abort();
   }, []);
 
-  return state;
+  const setRepo = useCallback((repo: TargetRepo) => {
+    setState({ status: 'ready', repo });
+  }, []);
+
+  return { state, setRepo };
 }

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
+using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Hosting;
@@ -33,12 +34,27 @@ internal static class VeuzServer
             options.AllowEmptyHosts = false;
         });
 
+        builder.Services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<VeuzOptions>>().Value;
+            return new SessionStore(options.DataDirectory);
+        });
+        builder.Services.AddSingleton<GitClient>();
+
         // Resolved lazily so the final configuration (including test overrides) is used.
         builder.Services.AddSingleton(sp =>
         {
             var options = sp.GetRequiredService<IOptions<VeuzOptions>>().Value;
             var targetPath = options.TargetPath ?? Environment.CurrentDirectory;
-            return new TargetRepoContext(TargetRepo.Discover(targetPath));
+            var initialRepo = TargetRepo.Discover(targetPath);
+            if (initialRepo is null)
+            {
+                return new TargetRepoContext();
+            }
+
+            var sessionStore = sp.GetRequiredService<SessionStore>();
+            var session = sessionStore.OpenOrCreateAsync(initialRepo, CancellationToken.None).GetAwaiter().GetResult();
+            return new TargetRepoContext(initialRepo, session);
         });
 
         return builder;

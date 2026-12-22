@@ -13,4 +13,10 @@ public sealed class VeuzOptions
 
     /// <summary>Whether to open the default browser once the server is listening.</summary>
     public bool OpenBrowser { get; set; } = true;
+
+    /// <summary>
+    /// User-level directory outside any Target Repo where Session state is persisted
+    /// (see ADR-0004). Defaults to <c>~/.local/share/veuz-dotnet</c> on Linux.
+    /// </summary>
+    public string? DataDirectory { get; set; }
 }

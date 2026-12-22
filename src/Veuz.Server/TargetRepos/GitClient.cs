@@ -1,0 +1,95 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+
+namespace Veuz.Server.TargetRepos;
+
+/// <summary>Result of a <c>git</c> CLI invocation.</summary>
+public sealed record GitCommandResult(bool Success, int ExitCode, string StdOut, string StdErr);
+
+/// <summary>
+/// Safe wrapper around the <c>git</c> CLI. Every argument is passed via
+/// <see cref="ProcessStartInfo.ArgumentList"/> (never shell string interpolation) and
+/// honors <see cref="CancellationToken"/>.
+/// </summary>
+public sealed class GitClient
+{
+    public async Task<GitCommandResult> CloneAsync(string repositoryUrl, string destinationPath, CancellationToken ct)
+    {
+        // Security: pass `--` before positional arguments so neither URL nor destination
+        // can ever be interpreted as a git flag (e.g., `--upload-pack=...`).
+        return await RunAsync(["clone", "--", repositoryUrl, destinationPath], workingDirectory: null, ct);
+    }
+
+    public static bool IsSafeRepositoryUrl([NotNullWhen(true)] string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.StartsWith('-') || trimmed.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<GitCommandResult> RunAsync(
+        IReadOnlyList<string> arguments,
+        string? workingDirectory,
+        CancellationToken ct)
+    {
+        var startInfo = new ProcessStartInfo("git")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        if (workingDirectory is not null)
+        {
+            startInfo.WorkingDirectory = workingDirectory;
+        }
+
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start git process.");
+
+        try
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            await process.WaitForExitAsync(ct);
+
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            return new GitCommandResult(process.ExitCode == 0, process.ExitCode, stdout, stderr);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(process);
+            throw;
+        }
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited.
+        }
+    }
+}
