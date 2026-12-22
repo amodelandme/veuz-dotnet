@@ -13,6 +13,11 @@
     <InternalsVisibleTo Include="Veuz.Server.Tests" />
   </ItemGroup>
 
+  <!-- Ship bundled workflow Skills with the server for runtime injection (ADR-0005). -->
+  <ItemGroup>
+    <Content Include="skills/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <PropertyGroup>
     <WebProjectDir>$(MSBuildProjectDirectory)/../Veuz.Web</WebProjectDir>
   </PropertyGroup>

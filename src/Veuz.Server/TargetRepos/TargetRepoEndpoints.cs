@@ -1,3 +1,4 @@
+using Veuz.Server.Docs;
 using Veuz.Server.FileSystem;
 using Veuz.Server.Sessions;
 
@@ -21,6 +22,7 @@ internal static class TargetRepoEndpoints
             OpenTargetRepoRequest request,
             TargetRepoContext context,
             SessionStore sessionStore,
+            DocWatchService watchService,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Path))
@@ -44,13 +46,14 @@ internal static class TargetRepoEndpoints
                     $"'{trimmedPath}' is not inside a git repository.");
             }
 
-            return await ActivateRepoAsync(repo, context, sessionStore, ct);
+            return await ActivateRepoAsync(repo, context, sessionStore, watchService, ct);
         });
 
         group.MapPost("/clone", async (
             CloneTargetRepoRequest request,
             TargetRepoContext context,
             SessionStore sessionStore,
+            DocWatchService watchService,
             GitClient gitClient,
             CancellationToken ct) =>
         {
@@ -113,7 +116,7 @@ internal static class TargetRepoEndpoints
                     $"'{destinationPath}' does not contain a .git directory.");
             }
 
-            return await ActivateRepoAsync(repo, context, sessionStore, ct);
+            return await ActivateRepoAsync(repo, context, sessionStore, watchService, ct);
         });
 
         group.MapGet("/files", async (string path, TargetRepoContext context, CancellationToken ct) =>
@@ -148,10 +151,12 @@ internal static class TargetRepoEndpoints
         TargetRepo repo,
         TargetRepoContext context,
         SessionStore sessionStore,
+        DocWatchService watchService,
         CancellationToken ct)
     {
         var session = await sessionStore.OpenOrCreateAsync(repo, ct);
         context.Switch(repo, session);
+        watchService.EnsureWatching(repo);
         return Results.Ok(ToResponse(repo, session));
     }
 

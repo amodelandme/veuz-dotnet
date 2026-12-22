@@ -20,6 +20,26 @@ public sealed class GitClient
         return await RunAsync(["clone", "--", repositoryUrl, destinationPath], workingDirectory: null, ct);
     }
 
+    public async Task<GitCommandResult> DiffFileAsync(string repoRoot, string relativePath, bool againstHead, CancellationToken ct)
+    {
+        string[] args = againstHead
+            ? ["diff", "HEAD", "--", relativePath]
+            : ["diff", "--", relativePath];
+        return await RunAsync(args, repoRoot, ct);
+    }
+
+    public async Task<bool> HasHeadCommitAsync(string repoRoot, CancellationToken ct)
+    {
+        var result = await RunAsync(["rev-parse", "--verify", "HEAD"], repoRoot, ct);
+        return result.Success;
+    }
+
+    public async Task<bool> IsTrackedAsync(string repoRoot, string relativePath, CancellationToken ct)
+    {
+        var result = await RunAsync(["ls-files", "--error-unmatch", "--", relativePath], repoRoot, ct);
+        return result.Success;
+    }
+
     public static bool IsSafeRepositoryUrl([NotNullWhen(true)] string? url)
     {
         if (string.IsNullOrWhiteSpace(url))

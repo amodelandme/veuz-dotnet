@@ -1,12 +1,15 @@
+import type { ReactNode } from 'react';
 import type { TargetRepoState } from '../target-repo';
 
 interface AppHeaderProps {
   targetRepo: TargetRepoState;
   /** Opens the repo switcher. Omitted until the Repo Picker exists, which disables the trigger. */
   onSwitchRepo?: () => void;
+  /** Optional header controls rendered beside the repo switcher (e.g., Agent Runner selector). */
+  actions?: ReactNode;
 }
 
-export function AppHeader({ targetRepo, onSwitchRepo }: AppHeaderProps) {
+export function AppHeader({ targetRepo, onSwitchRepo, actions }: AppHeaderProps) {
   return (
     <header className="app-header">
       <div className="app-header__breadcrumb">
@@ -16,15 +19,18 @@ export function AppHeader({ targetRepo, onSwitchRepo }: AppHeaderProps) {
         </span>
         <TargetRepoLabel state={targetRepo} />
       </div>
-      <button
-        type="button"
-        className="button"
-        onClick={onSwitchRepo}
-        disabled={onSwitchRepo === undefined}
-        aria-label="Switch Target Repo"
-      >
-        Switch repo
-      </button>
+      <div className="app-header__actions">
+        {actions}
+        <button
+          type="button"
+          className="button"
+          onClick={onSwitchRepo}
+          disabled={onSwitchRepo === undefined}
+          aria-label="Switch Target Repo"
+        >
+          Switch repo
+        </button>
+      </div>
     </header>
   );
 }

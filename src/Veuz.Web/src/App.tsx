@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { RunnerModelSwitch, useSession } from './features/session';
 import { AppHeader } from './features/shell/AppHeader';
 import { STAGES, StageSidebar, StageView, type StageId } from './features/stages';
 import { RepoPicker, useTargetRepo, type TargetRepo } from './features/target-repo';
@@ -10,7 +11,10 @@ export function App() {
 
   const activeStage = STAGES.find((stage) => stage.id === activeStageId) ?? STAGES[0];
   const hasOpenRepo = targetRepo.status === 'ready' && targetRepo.repo !== null;
+  const repoKey = targetRepo.status === 'ready' && targetRepo.repo ? targetRepo.repo.rootPath : null;
   const showPicker = pickerOpen || (targetRepo.status === 'ready' && targetRepo.repo === null);
+
+  const sessionState = useSession(repoKey);
 
   function handleRepoOpened(repo: TargetRepo) {
     setRepo(repo);
@@ -19,10 +23,40 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <AppHeader targetRepo={targetRepo} onSwitchRepo={() => setPickerOpen(true)} />
+      <AppHeader
+        targetRepo={targetRepo}
+        onSwitchRepo={() => setPickerOpen(true)}
+        actions={
+          sessionState.session ? (
+            <RunnerModelSwitch
+              activeRunner={sessionState.session.activeRunner}
+              activeModel={sessionState.session.activeModel ?? null}
+              pendingHandoff={sessionState.session.pendingHandoff}
+              disabled={sessionState.isStreaming}
+              onChange={(runner, model) => {
+                void sessionState.switchRunner(runner, model);
+              }}
+            />
+          ) : null
+        }
+      />
       <StageSidebar activeStageId={activeStageId} onSelectStage={setActiveStageId} />
       <main className="app-main">
-        <StageView stage={activeStage} />
+        <StageView
+          stage={activeStage}
+          repoKey={repoKey}
+          session={sessionState.session}
+          sessionLoading={sessionState.loading}
+          sessionError={sessionState.error}
+          streamingTurn={sessionState.streamingTurn}
+          onSendPrompt={(prompt) => {
+            void sessionState.sendPrompt(prompt);
+          }}
+          onStartOnboarding={() => {
+            void sessionState.startOnboarding();
+          }}
+          onStopTurn={sessionState.stopTurn}
+        />
       </main>
       {showPicker ? (
         <RepoPicker

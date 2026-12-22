@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
@@ -93,22 +94,47 @@ internal static class AgentRunnerEndpoints
                     detail: $"No adapter is registered for '{runnerId.ToWireName()}'.");
             }
 
+            var prompt = request.Prompt.Trim();
+            var runnerName = runnerId.ToWireName();
+            var session = await sessionStore.LoadSessionAsync(repo, ct);
+            var priorTranscript = await sessionStore.LoadTranscriptAsync(repo, ct);
+            var handoff = SessionHandoffBuilder.BuildIfSwitched(session, priorTranscript, runnerName, model);
+
+            var userEntry = new TranscriptEntry(
+                Id: Guid.NewGuid().ToString("N"),
+                Role: "user",
+                Runner: runnerName,
+                Model: model,
+                Text: prompt,
+                CreatedAt: DateTimeOffset.UtcNow,
+                SkillIds: request.SkillIds is { Count: > 0 } ? [.. request.SkillIds] : null,
+                HandoffFrom: handoff?.From);
+
+            await sessionStore.AppendTranscriptEntryAsync(repo, userEntry, ct);
+            var updatedSession = await sessionStore.RecordTurnInvocationAsync(repo, runnerName, model, ct);
+            targetRepoContext.Switch(repo, updatedSession);
+
             var turnRequest = new AgentTurnRequest(
                 Runner: runnerId,
-                Prompt: request.Prompt.Trim(),
+                Prompt: prompt,
                 TargetRepo: repo,
                 SessionDirectory: sessionStore.GetSessionDirectory(repo),
                 Model: model,
                 Skills: skillResult.Skills,
-                McpServers: mcpServers);
+                McpServers: mcpServers,
+                ContextHandoff: handoff?.Payload);
 
-            return new SseAgentRunResult(runner, turnRequest);
+            return new SseAgentRunResult(runner, turnRequest, sessionStore, handoff);
         });
 
         return app;
     }
 
-    private sealed class SseAgentRunResult(IAgentRunner runner, AgentTurnRequest turnRequest) : IResult
+    private sealed class SseAgentRunResult(
+        IAgentRunner runner,
+        AgentTurnRequest turnRequest,
+        SessionStore sessionStore,
+        SessionHandoff? handoff) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -118,10 +144,70 @@ internal static class AgentRunnerEndpoints
             httpContext.Response.Headers.CacheControl = "no-cache";
             httpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
 
+            var textBuilder = new StringBuilder();
+            var thinkingBuilder = new StringBuilder();
+            var toolCalls = new List<TranscriptToolCall>();
+            var changedFiles = new HashSet<string>(StringComparer.Ordinal);
+            var isError = false;
+            var hasContent = false;
+
             try
             {
+                if (handoff is not null)
+                {
+                    await WriteEventAsync(
+                        httpContext.Response,
+                        new AgentRunnerEvent(
+                            AgentRunnerEventKind.Status,
+                            Text: $"Context handoff injected ({handoff.From.Runner} -> {turnRequest.Runner.ToWireName()})"),
+                        ct);
+                }
+
                 await foreach (var agentEvent in runner.RunTurnAsync(turnRequest, ct))
                 {
+                    switch (agentEvent.Kind)
+                    {
+                        case AgentRunnerEventKind.Text when !string.IsNullOrEmpty(agentEvent.Text):
+                            textBuilder.Append(agentEvent.Text);
+                            hasContent = true;
+                            break;
+                        case AgentRunnerEventKind.Thinking when !string.IsNullOrEmpty(agentEvent.Text):
+                            if (thinkingBuilder.Length > 0)
+                            {
+                                thinkingBuilder.AppendLine();
+                            }
+
+                            thinkingBuilder.Append(agentEvent.Text);
+                            hasContent = true;
+                            break;
+                        case AgentRunnerEventKind.ToolCall when !string.IsNullOrWhiteSpace(agentEvent.ToolName):
+                            toolCalls.Add(new TranscriptToolCall(agentEvent.ToolName, agentEvent.Text));
+                            hasContent = true;
+                            break;
+                        case AgentRunnerEventKind.FileChange when agentEvent.ChangedFiles is { Count: > 0 }:
+                            foreach (var file in agentEvent.ChangedFiles)
+                            {
+                                changedFiles.Add(file);
+                            }
+
+                            hasContent = true;
+                            break;
+                        case AgentRunnerEventKind.Error:
+                            isError = true;
+                            if (!string.IsNullOrEmpty(agentEvent.Text))
+                            {
+                                if (textBuilder.Length > 0)
+                                {
+                                    textBuilder.AppendLine();
+                                }
+
+                                textBuilder.Append(agentEvent.Text);
+                            }
+
+                            hasContent = true;
+                            break;
+                    }
+
                     await WriteEventAsync(httpContext.Response, agentEvent, ct);
                 }
             }
@@ -131,6 +217,9 @@ internal static class AgentRunnerEndpoints
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
             {
+                isError = true;
+                hasContent = true;
+                textBuilder.Append(ex.Message);
                 if (!ct.IsCancellationRequested)
                 {
                     await WriteEventAsync(
@@ -141,6 +230,28 @@ internal static class AgentRunnerEndpoints
                         httpContext.Response,
                         new AgentRunnerEvent(AgentRunnerEventKind.Completed, ExitCode: -1, IsError: true),
                         ct);
+                }
+            }
+            finally
+            {
+                if (hasContent)
+                {
+                    var assistantEntry = new TranscriptEntry(
+                        Id: Guid.NewGuid().ToString("N"),
+                        Role: "assistant",
+                        Runner: turnRequest.Runner.ToWireName(),
+                        Model: turnRequest.Model,
+                        Text: textBuilder.ToString(),
+                        CreatedAt: DateTimeOffset.UtcNow,
+                        Thinking: thinkingBuilder.Length > 0 ? thinkingBuilder.ToString() : null,
+                        ToolCalls: toolCalls.Count > 0 ? toolCalls : null,
+                        ChangedFiles: changedFiles.Count > 0 ? [.. changedFiles] : null,
+                        IsError: isError);
+
+                    await sessionStore.AppendTranscriptEntryAsync(
+                        turnRequest.TargetRepo,
+                        assistantEntry,
+                        CancellationToken.None);
                 }
             }
         }
