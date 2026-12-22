@@ -107,6 +107,10 @@ internal static class VeuzServer
         app.MapPut("/api/analysis/rules", BoundaryRule.SaveAsync);
         app.MapGet("/api/analysis/events", (TargetRepoContext context, CodeAnalysis analysis, CancellationToken ct) =>
             context.Current is null ? Results.NotFound() : Results.ServerSentEvents(analysis.Events(ct)));
+        app.MapPost("/api/tests/run", (HttpRequest request, TargetRepoContext context, SessionStore store,
+            ICliProcessRunner runner, CancellationToken ct) =>
+            !request.HasJsonContentType() ? Results.StatusCode(415) : context.Current is not { } repo
+                ? Results.NotFound() : Results.ServerSentEvents(TestRun.Events(repo, store, runner, ct)));
         app.MapSessionEndpoints();
         app.MapDocEndpoints();
         app.MapDocCommentEndpoints();

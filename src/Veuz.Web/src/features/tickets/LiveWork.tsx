@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import type { AgentContextReference } from '../session';
+import { TestStatus } from './TestStatus';
 import { TicketGraph, TicketStatus } from './TicketGraph';
 import {
   KANBAN_COLUMNS,
@@ -38,13 +39,14 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
     return matches && `#${ticket.number} ${ticket.title} ${ticket.publicSeam}`.toLowerCase().includes(query);
   }), [tickets, filter, query]);
 
-  function select(ticket: GitHubKanbanTicket) {
+  function select(ticket: GitHubKanbanTicket, failures = '') {
     setInspectedId(String(ticket.number));
     const context = ticketToContextReference(ticket, board.repository);
     const checklist = ticket.criteria.map(item => `- [${item.completed ? 'x' : ' '}] ${item.text}`);
     onSelectContext({
       ...context,
       summary: [
+        ...(failures ? [failures] : []),
         `Public Seam / Boundary: ${ticket.publicSeam || 'Unspecified'}`,
         'Acceptance Criteria:',
         ...checklist,
@@ -84,7 +86,7 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
       <aside className="panel live-inspector" aria-label="Ticket Inspector">
         <h2>Ticket Inspector</h2>
         {inspected ? (
-          <TicketInspector ticket={inspected} worktrees={board.worktrees ?? null} onAsk={() => select(inspected)} />
+          <TicketInspector key={inspected.number} ticket={inspected} worktrees={board.worktrees ?? null} onAsk={failures => select(inspected, failures)} />
         ) : <p>Select a ticket to inspect its details.</p>}
       </aside>
     </div>
@@ -94,7 +96,7 @@ export function LiveWork({ board, selectedTicketId, onSelectContext }: LiveWorkP
 function TicketInspector({ ticket, worktrees, onAsk }: {
   ticket: GitHubKanbanTicket;
   worktrees: GitWorktree[] | null;
-  onAsk: () => void;
+  onAsk: (failures: string) => void;
 }) {
   const linked = worktrees?.filter(tree => tree.active || tree.issueNumber === ticket.number);
   return (
@@ -127,7 +129,7 @@ function TicketInspector({ ticket, worktrees, onAsk }: {
           </p>
         ))}
       </section>
-      <button type="button" className="button button--primary" onClick={onAsk}>Ask Agent</button>
+      <TestStatus onAsk={onAsk} />
     </>
   );
 }

@@ -507,3 +507,31 @@ it('loads Live Work from Triage and keeps the view switcher in Stage 2', async (
   rerender(<TicketsStage {...props} />);
   expect(await screen.findByText(/No open issues/)).toBeVisible();
 });
+
+it('streams TDD results and attaches failure details to the inspected ticket', async () => {
+  const user = userEvent.setup();
+  await openTickets();
+  await user.click(screen.getByRole('button', { name: /Live Work/i }));
+  await user.click(await screen.findByRole('button', { name: /Define Auth Schema/ }));
+  const events = [
+    { status: 'progress', output: 'Building Tiny' },
+    { status: 'passed', name: 'Tests.Valid' },
+    { status: 'failed', name: 'Tests.Invalid', output: 'Expected 401, got 200' },
+    { status: 'complete' },
+  ];
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(new ReadableStream({
+    start(controller) { stream = controller; },
+  })));
+  const send = (event: unknown) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+  await user.click(screen.getByRole('button', { name: 'Run Tests' }));
+  send({ status: 'live', outcome: 'failed', name: 'Tests.Invalid' });
+  expect(await screen.findByText('1 total · 0 passing · 1 failing')).toBeVisible();
+  events.forEach(send);
+  stream.close();
+  expect(await screen.findByText('2 total · 1 passing · 1 failing')).toBeVisible();
+  expect(screen.getByText(/passed.*Tests.Valid/i)).toBeVisible();
+  expect(screen.getByText('Expected 401, got 200')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Ask Agent' }));
+  expect(screen.getByTitle(/1 failing.*Tests.Invalid.*Expected 401.*POST \/tokens/s)).toBeVisible();
+});

@@ -7,7 +7,7 @@ namespace Veuz.Server.Analysis;
 internal static class BoundaryChecks
 {
     public static async Task InspectAsync(Project project, TargetRepo repo, BoundaryRule[] rules, AnalysisDiff diff,
-        HashSet<Finding> findings, CancellationToken ct)
+        HashSet<Finding> findings, CallGraph graph, CancellationToken ct)
     {
         foreach (var document in project.Documents)
         {
@@ -41,9 +41,13 @@ internal static class BoundaryChecks
                         var allowed = group.Where(r => r.Action == "allow").ToArray();
                         if (forbidden.Length == 0 && allowed.Any(r => r.Matches(to, r.To))) continue;
                         foreach (var rule in forbidden.Length > 0 ? forbidden : allowed)
+                        {
+                            var (symbolId, fix) = graph.MarkViolation(model, name, symbol, rule.Id, ct);
                             findings.Add(new(rule.Id, FindingSeverity.Error, FindingCategory.Architecture,
                                 $"{scope} {from} must not depend on {to} ({symbol.Name}).",
-                                $"{file}:{position.Line + 1}:{position.Character + 1}", diff.Includes(file, position.Line + 1)));
+                                $"{file}:{position.Line + 1}:{position.Character + 1}", symbolId, fix,
+                                diff.Includes(file, position.Line + 1)));
+                        }
                     }
                 }
             }

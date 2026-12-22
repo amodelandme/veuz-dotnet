@@ -6,6 +6,72 @@ namespace Veuz.Server.Tests;
 public sealed class AnalysisApiTests
 {
     [Fact]
+    public async Task Inspects_distinct_callers_and_dependencies_even_outside_the_diff()
+    {
+        using var repo = TempGitRepo.Create();
+        repo.WriteFile("Tiny.slnx", """<Solution><Project Path="Tiny.csproj" /></Solution>""");
+        repo.WriteFile("Tiny.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+        repo.WriteFile("Caller.cs", "class Caller { void Start() => Domain.Service.Run(); }");
+        repo.CommitAll("Existing caller");
+        repo.WriteFile("Service.cs", """
+            namespace Domain {
+                public class Service {
+                    public static void Run() {
+                        int unused = 42;
+                        Storage.Db.Save();
+                        Storage.Db.Save();
+                        Validate();
+                        void Helper() {}
+                    }
+                    public static void Optional(Storage.Db? db) {
+                        db?.Flush();
+                    }
+                    static void Validate() {}
+                }
+            }
+            namespace Storage { public class Db { public void Flush() {} public static void Save() {} } }
+            """);
+        await using var factory = new VeuzServerFactory(repo.RootPath);
+        using var client = factory.CreateClient();
+        var rules = new[] { new { id = "DOMAIN01", scope = "namespace", from = "Domain", to = "Storage", action = "forbid" } };
+        using var response = await client.PutAsJsonAsync("/api/analysis/rules", rules, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var update = (await ReadEventsAsync(client))[^1].Data;
+        var finding = Assert.Single(update.GetProperty("findings").EnumerateArray(),
+            item => item.GetProperty("code").GetString() == "CS0219");
+        var symbols = update.GetProperty("symbols");
+        var run = symbols.GetProperty(finding.GetProperty("symbolId").GetString()!);
+        Assert.Equal("Domain.Service.Run()", run.GetProperty("label").GetString());
+        var caller = Assert.Single(run.GetProperty("incoming").EnumerateArray());
+        Assert.Equal("Caller.Start()", symbols.GetProperty(caller.GetProperty("id").GetString()!).GetProperty("label").GetString());
+        Assert.Equal(2, run.GetProperty("outgoing").GetArrayLength());
+        Assert.Equal(0.333, run.GetProperty("stability").GetDouble(), 3);
+        Assert.Contains("-            int unused = 42;", finding.GetProperty("suggestedFix").GetString());
+        var edge = Assert.Single(run.GetProperty("outgoing").EnumerateArray(),
+            edge => edge.GetProperty("ruleId").GetString() == "DOMAIN01");
+        var save = symbols.GetProperty(edge.GetProperty("id").GetString()!);
+        Assert.Equal("Storage.Db.Save()", save.GetProperty("label").GetString());
+        Assert.Equal("DOMAIN01", Assert.Single(save.GetProperty("incoming").EnumerateArray()).GetProperty("ruleId").GetString());
+        var violations = update.GetProperty("findings").EnumerateArray()
+            .Where(item => item.GetProperty("category").GetString() == "architecture"
+                && (item.GetProperty("message").GetString()!.EndsWith("(Save).", StringComparison.Ordinal)
+                    || item.GetProperty("message").GetString()!.EndsWith("(Flush).", StringComparison.Ordinal)))
+            .OrderBy(item => int.Parse(item.GetProperty("sourceLocation").GetString()!.Split(':')[1])).ToArray();
+        Assert.Equal(3, violations.Length);
+        Assert.Contains("+            port?.Flush();", violations[2].GetProperty("suggestedFix").GetString());
+        var unused = Assert.Single(update.GetProperty("findings").EnumerateArray(),
+            item => item.GetProperty("code").GetString() == "CS8321");
+        Assert.Contains("-            void Helper()", unused.GetProperty("suggestedFix").GetString());
+        Assert.Equal("DOMAIN01", violations[0].GetProperty("code").GetString());
+        Assert.Equal(finding.GetProperty("symbolId").GetString(), violations[0].GetProperty("symbolId").GetString());
+        Assert.Contains("+            port.Save();", violations[0].GetProperty("suggestedFix").GetString());
+    }
+
+    [Fact]
     public async Task Boundaries_detect_external_namespaces_on_changed_lines()
     {
         using var repo = TempGitRepo.Create();
@@ -61,6 +127,7 @@ public sealed class AnalysisApiTests
         var violations = result.GetProperty("findings").EnumerateArray().ToArray();
         Assert.All(violations, f => Assert.Equal("architecture", f.GetProperty("category").GetString()));
         Assert.Equal(["N1", "P1", "P1"], violations.Select(f => f.GetProperty("code").GetString()));
+        Assert.Contains("+namespace Ui { class Page : IRow {} }", violations[0].GetProperty("suggestedFix").GetString());
         Assert.Equal("App/App.cs:2:32", violations[0].GetProperty("sourceLocation").GetString());
 
         using var allow = await client.PutAsJsonAsync("/api/analysis/rules", rules.Skip(2), ct);
