@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocViewer } from '../docs';
 import {
   SessionTranscriptPanel,
+  type AgentContextReference,
   type PendingUserTurn,
   type SendPromptOptions,
   type SessionState,
@@ -20,6 +21,8 @@ interface StageViewProps {
   streamingTurn: StreamingTurn | null;
   docRefreshToken: number;
   commentsRefreshToken: number;
+  selectedContext: AgentContextReference | null;
+  onSelectContext: (context: AgentContextReference | null) => void;
   onSendPrompt: (prompt: string, options?: SendPromptOptions) => Promise<void>;
   onRefreshSession: () => Promise<SessionState | null>;
   onToggleTurnStatus: (entryId: string, nextStatus: 'active' | 'settled') => Promise<void>;

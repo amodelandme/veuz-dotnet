@@ -1149,3 +1149,227 @@ body {
   align-items: center;
   padding: var(--space-2) var(--space-4) 0;
 }
+
+/* ---- Stages 2–5 universal bottom prompt bar & resizable Agent Drawer (#9) ---- */
+.app-main__stage-direct {
+  height: 100%;
+  min-height: 0;
+}
+
+.app-main--docked {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.app-main__content {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-6);
+  overflow: auto;
+}
+
+.agent-dock {
+  position: relative;
+  z-index: 10;
+  flex-shrink: 0;
+  background: var(--color-panel);
+  border-top: var(--border-hairline);
+}
+
+.agent-drawer {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 180px;
+  max-height: 75vh;
+  background: var(--color-panel);
+  border-top: var(--border-hairline);
+}
+
+.agent-drawer__resize-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-bottom: var(--border-hairline);
+  background: var(--color-canvas);
+  cursor: ns-resize;
+  touch-action: pan-x;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.agent-drawer__resize-handle:hover,
+.agent-drawer__resize-handle--dragging {
+  background: var(--color-accent-subtle);
+}
+
+.agent-drawer__resize-grip {
+  width: 40px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-border);
+}
+
+.agent-drawer__resize-handle:hover .agent-drawer__resize-grip,
+.agent-drawer__resize-handle--dragging .agent-drawer__resize-grip {
+  background: var(--color-accent);
+}
+
+.agent-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: var(--border-hairline);
+  background: var(--color-panel);
+}
+
+.agent-drawer__heading-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.agent-drawer__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.agent-drawer__close {
+  min-inline-size: 26px;
+  justify-content: center;
+  padding: 0 var(--space-2);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.agent-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.agent-prompt-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-panel);
+}
+
+.agent-prompt-bar__form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.agent-prompt-bar__input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px var(--space-3);
+  border: var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.agent-prompt-bar__input::placeholder {
+  color: var(--color-text-faint);
+}
+
+.agent-prompt-bar__toggle {
+  white-space: nowrap;
+}
+
+.runner-switch--compact .runner-switch__model {
+  width: 124px;
+}
+
+/* ---- Typed Context Chip ---- */
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 360px;
+  padding: 2px var(--space-2);
+  border: 1px solid rgb(99 102 241 / 45%);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-subtle);
+  color: #e0e7ff;
+  font-size: 12px;
+}
+
+.context-chip--compact {
+  max-width: 280px;
+  font-size: 11px;
+}
+
+.context-chip__kind {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(99 102 241 / 24%);
+  color: #c7d2fe;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.context-chip__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.context-chip__location {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  margin-inline-end: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #c7d2fe;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.context-chip__remove:hover {
+  background: rgb(99 102 241 / 25%);
+  color: var(--color-text);
+}

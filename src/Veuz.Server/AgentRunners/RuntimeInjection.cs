@@ -34,9 +34,10 @@ internal static partial class RuntimeInjection
     public static string? ComposeContextAndSkills(
         string? contextHandoff,
         IReadOnlyList<BundledSkill>? skills,
-        string? queuedFeedback = null)
+        string? queuedFeedback = null,
+        string? contextChip = null)
     {
-        var sections = new List<string>(3);
+        var sections = new List<string>(4);
         if (!string.IsNullOrWhiteSpace(contextHandoff))
         {
             sections.Add(contextHandoff.Trim());
@@ -45,6 +46,11 @@ internal static partial class RuntimeInjection
         if (!string.IsNullOrWhiteSpace(queuedFeedback))
         {
             sections.Add(queuedFeedback.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(contextChip))
+        {
+            sections.Add(contextChip.Trim());
         }
 
         var skillsBlock = FormatSkillsBlock(skills);
@@ -63,9 +69,10 @@ internal static partial class RuntimeInjection
         string prompt,
         string? contextHandoff,
         IReadOnlyList<BundledSkill>? skills,
-        string? queuedFeedback = null)
+        string? queuedFeedback = null,
+        string? contextChip = null)
     {
-        var contextBlock = ComposeContextAndSkills(contextHandoff, skills, queuedFeedback);
+        var contextBlock = ComposeContextAndSkills(contextHandoff, skills, queuedFeedback, contextChip);
         return contextBlock is null ? prompt : $"{contextBlock}\n\n## User Request\n{prompt}";
     }
 

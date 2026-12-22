@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { SafeMarkdown } from '../docs';
+import { ContextChip } from './ContextChip';
 import { OnboardingBanner } from './OnboardingBanner';
-import type { SessionState, TranscriptEntry, TranscriptToolCall } from './sessionApi';
+import type { SessionState } from './sessionApi';
+import { TurnTraceAndArtifacts } from './TurnTraceAndArtifacts';
 import type { PendingUserTurn, StreamingTurn } from './useSession';
 
 interface SessionTranscriptPanelProps {
@@ -23,61 +25,6 @@ export function formatQueuedSummary(commentsCount: number, editsCount: number): 
   const commentLabel = commentsCount === 1 ? '1 comment' : `${commentsCount} comments`;
   const editLabel = editsCount === 1 ? '1 edit' : `${editsCount} edits`;
   return `${commentLabel} · ${editLabel}`;
-}
-
-function formatTraceSummary(toolCalls?: TranscriptToolCall[] | null): string {
-  const toolCount = toolCalls?.length ?? 0;
-  if (toolCount > 0) {
-    const toolWord = toolCount === 1 ? '1 tool call' : `${toolCount} tool calls`;
-    return `Raw Thinking Trace (${toolWord})`;
-  }
-  return 'Raw Thinking Trace';
-}
-
-function TurnTraceAndArtifacts({
-  thinking,
-  toolCalls,
-  changedFiles,
-}: Pick<TranscriptEntry, 'thinking' | 'toolCalls' | 'changedFiles'>) {
-  const hasTrace = Boolean(thinking) || Boolean(toolCalls && toolCalls.length > 0);
-  const hasChangedFiles = Boolean(changedFiles && changedFiles.length > 0);
-
-  if (!hasTrace && !hasChangedFiles) {
-    return null;
-  }
-
-  return (
-    <>
-      {hasTrace ? (
-        <details className="transcript-turn__trace">
-          <summary className="transcript-turn__trace-summary">{formatTraceSummary(toolCalls)}</summary>
-          <div className="transcript-turn__trace-content">
-            {thinking ? <pre className="transcript-turn__thinking-pre">{thinking}</pre> : null}
-            {toolCalls && toolCalls.length > 0 ? (
-              <ul className="transcript-turn__tool-list">
-                {toolCalls.map((call, index) => (
-                  <li key={`${call.toolName}-${index}`} className="transcript-turn__tool-item">
-                    <span className="badge">{call.toolName}</span>
-                    {call.summary ? <code className="transcript-turn__tool-summary">{call.summary}</code> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        </details>
-      ) : null}
-
-      {hasChangedFiles ? (
-        <div className="transcript-turn__artifacts">
-          {changedFiles!.map((file) => (
-            <span key={file} className="badge badge--accent">
-              {file}
-            </span>
-          ))}
-        </div>
-      ) : null}
-    </>
-  );
 }
 
 export function SessionTranscriptPanel({
@@ -224,6 +171,9 @@ export function SessionTranscriptPanel({
                       ) : null}
                       {entry.queuedFeedbackSummary ? (
                         <span className="badge badge--warn">Batched: {entry.queuedFeedbackSummary}</span>
+                      ) : null}
+                      {entry.contextReference ? (
+                        <ContextChip context={entry.contextReference} compact />
                       ) : null}
                       {entry.isError ? <span className="badge badge--danger">Error</span> : null}
                     </div>

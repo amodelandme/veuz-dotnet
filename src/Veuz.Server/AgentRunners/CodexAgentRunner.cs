@@ -35,7 +35,8 @@ internal sealed class CodexAgentRunner(ICliProcessRunner processRunner) : IAgent
                 request.Prompt,
                 request.ContextHandoff,
                 request.Skills,
-                request.QueuedFeedback));
+                request.QueuedFeedback,
+                request.ContextChip));
 
         await foreach (var agentEvent in AgentRunnerStreamLoop.RunAsync(processRunner, invocation, MapEvent, ct))
         {

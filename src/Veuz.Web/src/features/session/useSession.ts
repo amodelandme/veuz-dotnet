@@ -4,6 +4,7 @@ import {
   streamAgentTurn,
   switchSessionRunner,
   updateTranscriptEntryStatus,
+  type AgentContextReference,
   type AgentRunnerId,
   type SessionState,
   type TranscriptToolCall,
@@ -25,12 +26,14 @@ export interface PendingUserTurn {
   model: string | null;
   text: string;
   queuedFeedbackSummary?: string | null;
+  contextReference?: AgentContextReference | null;
 }
 
 export interface SendPromptOptions {
   skillIds?: string[];
   includeQueuedChanges?: boolean;
   queuedFeedbackSummary?: string | null;
+  context?: AgentContextReference | null;
 }
 
 const DEFAULT_QUEUED_PROMPT = 'Please address the queued inline ADR comments and document edits.';
@@ -138,11 +141,13 @@ export function useSession(repoKey: string | null) {
 
       const runner = session.activeRunner;
       const model = session.activeModel ?? null;
+      const context = options?.context ?? null;
       setPendingUserTurn({
         runner,
         model,
         text: trimmed || DEFAULT_QUEUED_PROMPT,
         queuedFeedbackSummary: includeQueuedChanges ? (options?.queuedFeedbackSummary ?? null) : null,
+        contextReference: context,
       });
       setStreamingTurn({
         runner,
@@ -165,6 +170,7 @@ export function useSession(repoKey: string | null) {
             model,
             ...(options?.skillIds ? { skillIds: options.skillIds } : {}),
             includeQueuedChanges,
+            ...(context ? { context } : {}),
           },
           (event) => {
             if (generation !== repoGenerationRef.current) {

@@ -108,6 +108,18 @@ internal static class AgentRunnerEndpoints
                     detail: $"No adapter is registered for '{runnerId.ToWireName()}'.");
             }
 
+            if (!AgentContextChipBuilder.TryNormalize(request.Context, out var normalizedContext, out var contextError))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Invalid context chip.",
+                    detail: contextError);
+            }
+
+            var contextChipPayload = normalizedContext is null
+                ? null
+                : AgentContextChipBuilder.BuildPayload(normalizedContext);
+
             var runnerName = runnerId.ToWireName();
             var session = await sessionStore.LoadSessionAsync(repo, ct);
             var priorTranscript = await sessionStore.LoadTranscriptAsync(repo, ct);
@@ -122,7 +134,8 @@ internal static class AgentRunnerEndpoints
                 CreatedAt: DateTimeOffset.UtcNow,
                 SkillIds: request.SkillIds is { Count: > 0 } ? [.. request.SkillIds] : null,
                 HandoffFrom: handoff?.From,
-                QueuedFeedbackSummary: queuedBatch?.SummaryLabel);
+                QueuedFeedbackSummary: queuedBatch?.SummaryLabel,
+                ContextReference: normalizedContext);
 
             await sessionStore.AppendTranscriptEntryAsync(repo, userEntry, ct);
 
@@ -135,7 +148,8 @@ internal static class AgentRunnerEndpoints
                 Skills: skillResult.Skills,
                 McpServers: mcpServers,
                 ContextHandoff: handoff?.Payload,
-                QueuedFeedback: queuedBatch?.Payload);
+                QueuedFeedback: queuedBatch?.Payload,
+                ContextChip: contextChipPayload);
 
             return new SseAgentRunResult(
                 runner,
@@ -144,7 +158,8 @@ internal static class AgentRunnerEndpoints
                 feedbackQueue,
                 targetRepoContext,
                 handoff,
-                queuedBatch);
+                queuedBatch,
+                normalizedContext);
         });
 
         return app;
@@ -157,7 +172,8 @@ internal static class AgentRunnerEndpoints
         Stage1FeedbackQueue feedbackQueue,
         TargetRepoContext targetRepoContext,
         SessionHandoff? handoff,
-        QueuedFeedbackBatch? queuedBatch) : IResult
+        QueuedFeedbackBatch? queuedBatch,
+        AgentContextReference? contextReference) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -194,6 +210,16 @@ internal static class AgentRunnerEndpoints
                         new AgentRunnerEvent(
                             AgentRunnerEventKind.Status,
                             Text: $"Batched {queuedBatch.SummaryLabel}"),
+                        ct);
+                }
+
+                if (contextReference is not null)
+                {
+                    await WriteEventAsync(
+                        httpContext.Response,
+                        new AgentRunnerEvent(
+                            AgentRunnerEventKind.Status,
+                            Text: $"Context attached: {contextReference.Label}"),
                         ct);
                 }
 
@@ -343,4 +369,5 @@ internal sealed record StartAgentRunRequest(
     string? Prompt,
     string? Model = null,
     IReadOnlyList<string>? SkillIds = null,
-    bool IncludeQueuedChanges = false);
+    bool IncludeQueuedChanges = false,
+    AgentContextReference? Context = null);

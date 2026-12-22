@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { AgentRunnerId } from './sessionApi';
 
 const MODEL_SUGGESTIONS: Record<AgentRunnerId, string[]> = {
@@ -11,6 +11,7 @@ interface RunnerModelSwitchProps {
   activeModel: string | null;
   pendingHandoff: boolean;
   disabled?: boolean;
+  compact?: boolean;
   onChange: (runner: AgentRunnerId, model: string | null) => void;
 }
 
@@ -19,8 +20,14 @@ export function RunnerModelSwitch({
   activeModel,
   pendingHandoff,
   disabled = false,
+  compact = false,
   onChange,
 }: RunnerModelSwitchProps) {
+  const idPrefix = useId();
+  const runnerSelectId = `${idPrefix}-runner`;
+  const modelInputId = `${idPrefix}-model`;
+  const datalistId = `${idPrefix}-model-options-${activeRunner}`;
+
   const [modelDraft, setModelDraft] = useState(activeModel ?? '');
   const lastCommittedRef = useRef<string | null>(activeModel ?? null);
 
@@ -44,18 +51,21 @@ export function RunnerModelSwitch({
   }
 
   return (
-    <div className="runner-switch" aria-label="Agent Runner selector">
+    <div
+      className={`runner-switch${compact ? ' runner-switch--compact' : ''}`}
+      aria-label="Agent Runner selector"
+    >
       {pendingHandoff ? (
         <span className="badge badge--accent" title="A structured context handoff will be injected on the next turn">
           Handoff queued
         </span>
       ) : null}
 
-      <label className="sr-only" htmlFor="runner-select">
+      <label className="sr-only" htmlFor={runnerSelectId}>
         Agent Runner
       </label>
       <select
-        id="runner-select"
+        id={runnerSelectId}
         aria-label="Agent Runner"
         className="select select--compact"
         value={activeRunner}
@@ -66,14 +76,14 @@ export function RunnerModelSwitch({
         <option value="gemini">Gemini CLI</option>
       </select>
 
-      <label className="sr-only" htmlFor="runner-model-input">
+      <label className="sr-only" htmlFor={modelInputId}>
         Model
       </label>
       <input
-        id="runner-model-input"
+        id={modelInputId}
         aria-label="Model"
         className="field__input runner-switch__model"
-        list={`model-options-${activeRunner}`}
+        list={datalistId}
         placeholder="Default model"
         value={modelDraft}
         disabled={disabled}
@@ -85,7 +95,7 @@ export function RunnerModelSwitch({
           }
         }}
       />
-      <datalist id={`model-options-${activeRunner}`}>
+      <datalist id={datalistId}>
         {MODEL_SUGGESTIONS[activeRunner].map((model) => (
           <option key={model} value={model} />
         ))}

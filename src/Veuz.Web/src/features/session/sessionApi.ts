@@ -1,5 +1,20 @@
 export type AgentRunnerId = 'codex' | 'gemini';
 
+export type AgentContextKind =
+  | 'ticket'
+  | 'diagnostic'
+  | 'boundary-violation'
+  | 'call-graph-symbol'
+  | 'review-finding';
+
+export interface AgentContextReference {
+  kind: AgentContextKind;
+  id: string;
+  label: string;
+  summary: string;
+  sourceLocation?: string | null;
+}
+
 export interface TranscriptToolCall {
   toolName: string;
   summary?: string | null;
@@ -24,6 +39,7 @@ export interface TranscriptEntry {
   isError?: boolean;
   status?: 'active' | 'settled' | null;
   queuedFeedbackSummary?: string | null;
+  contextReference?: AgentContextReference | null;
   createdAt: string;
 }
 
@@ -138,6 +154,7 @@ export async function streamAgentTurn(
     model?: string | null;
     skillIds?: string[];
     includeQueuedChanges?: boolean;
+    context?: AgentContextReference | null;
   },
   onEvent: (event: AgentStreamEvent) => void,
   signal: AbortSignal,
@@ -151,6 +168,7 @@ export async function streamAgentTurn(
       model: request.model?.trim() || null,
       skillIds: request.skillIds ?? [],
       includeQueuedChanges: request.includeQueuedChanges ?? false,
+      ...(request.context ? { context: request.context } : {}),
     }),
     signal,
   });

@@ -24,7 +24,8 @@ public sealed record TranscriptEntry(
     RunnerModelRef? HandoffFrom = null,
     bool IsError = false,
     string? Status = null,
-    string? QueuedFeedbackSummary = null);
+    string? QueuedFeedbackSummary = null,
+    AgentContextReference? ContextReference = null);
 
 /// <summary>Persisted wrapper for a Session's canonical transcript.</summary>
 public sealed record SessionTranscriptDocument(IReadOnlyList<TranscriptEntry> Entries);
