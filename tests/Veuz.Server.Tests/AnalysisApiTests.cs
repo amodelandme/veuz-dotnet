@@ -1,9 +1,49 @@
+using System.Net.Http.Json;
 using Veuz.Server.Tests.Fixtures;
 
 namespace Veuz.Server.Tests;
 
 public sealed class AnalysisApiTests
 {
+    [Fact]
+    public async Task Boundaries_resolve_project_references_and_namespace_aliases_on_a_clean_tree()
+    {
+        using var repo = TempGitRepo.Create();
+        const string project = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            """;
+        repo.WriteFile("Data/Data.csproj", project + "</Project>");
+        repo.WriteFile("App/App.csproj", project + """
+            <ItemGroup><ProjectReference Include="../Data/Data.csproj" /></ItemGroup></Project>
+            """);
+        repo.WriteFile("Data/Types.cs", "namespace Storage.Sql { public class Row {} }");
+        repo.WriteFile("App/App.cs", """
+            using Db = Storage.Sql;
+            namespace Ui { class Page : Db.Row {} }
+            namespace Services { class Handler : Db.Row {} }
+            """);
+        repo.CommitAll("Baseline");
+        await using var factory = new VeuzServerFactory(repo.RootPath);
+        using var client = factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        var rules = new[]
+        {
+            new { id = "P1", scope = "project", from = "App", to = "Data", action = "forbid" },
+            new { id = "N1", scope = "namespace", from = "Ui", to = "Storage", action = "forbid" },
+            new { id = "N2", scope = "namespace", from = "Services", to = "Storage", action = "allow" },
+            new { id = "N3", scope = "namespace", from = "Ui", to = "Contracts", action = "allow" },
+        };
+        using var response = await client.PutAsJsonAsync("/api/analysis/rules", rules, ct);
+        response.EnsureSuccessStatusCode();
+        var result = (await ReadEventsAsync(client))[^1].Data;
+        Assert.Equal(4, result.GetProperty("rules").GetArrayLength());
+        var violations = result.GetProperty("findings").EnumerateArray().ToArray();
+        Assert.All(violations, f => Assert.Equal("architecture", f.GetProperty("category").GetString()));
+        Assert.Equal(["N1", "P1", "P1"], violations.Select(f => f.GetProperty("code").GetString()));
+        Assert.Equal("App/App.cs:2:32", violations[0].GetProperty("sourceLocation").GetString());
+    }
+
     [Fact]
     public async Task Non_dotnet_repo_reports_not_applicable()
     {

@@ -1819,6 +1819,7 @@ body {
   flex: 1;
 }
 
+.analysis-filters input,
 .analysis-filters select {
   display: block;
   width: 100%;
@@ -1867,3 +1868,16 @@ body {
 .analysis-item[aria-pressed='true'] {
   box-shadow: inset 3px 0 var(--color-accent);
 }
+
+.boundary-rules {
+  overflow-wrap: anywhere;
+  margin-bottom: var(--space-3);
+  max-height: 50%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+
+.boundary-rules summary { cursor: pointer; }
+.boundary-rules .analysis-filters { margin-top: var(--space-2); align-items: end; }
+.boundary-rules label { min-width: 120px; }
+.boundary-rules .button { margin: var(--space-1); }

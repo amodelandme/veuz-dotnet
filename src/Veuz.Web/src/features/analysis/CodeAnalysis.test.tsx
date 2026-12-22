@@ -72,3 +72,25 @@ it('lets users refresh after a change', async () => {
   emit('ready');
   expect(screen.getByText(/no findings on changed lines/i)).toBeVisible();
 });
+
+it('filters Architecture violations, attaches their locations and saves new rules', async () => {
+  const { user, emit } = await openStage();
+  emit('ready', [
+    { id: 'a', code: 'UI1', severity: 'error', category: 'architecture', message: 'Forbidden dependency', sourceLocation: 'Page.cs:3:9' },
+    { id: 'b', code: 'CS0029', severity: 'error', category: 'compiler', message: 'Cannot convert', sourceLocation: 'Page.cs:8:9' },
+  ]);
+  await user.selectOptions(screen.getByLabelText('Category'), 'architecture');
+  expect(screen.queryByText('Cannot convert')).toBeNull();
+  await user.click(screen.getByRole('button', { name: /UI1.*Forbidden dependency.*Page.cs:3:9/ }));
+  expect(screen.getByText("Boundary")).toBeVisible();
+  expect(screen.getByRole('button', { name: /remove context UI1/i })).toBeVisible();
+  const save = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal('fetch', save);
+  await user.click(screen.getByText(/Boundary rules/));
+  await user.type(screen.getByLabelText('Rule ID'), 'UI2');
+  await user.type(screen.getByLabelText('From'), 'Ui');
+  await user.type(screen.getByLabelText('To'), 'Data');
+  await user.click(screen.getByRole('button', { name: 'Add rule' }));
+  expect(save).toHaveBeenCalledWith('/api/analysis/rules', expect.objectContaining({ method: 'PUT', body: expect.stringContaining('UI2') }));
+  expect(screen.getByText(/loading code analysis/i)).toBeVisible();
+});

@@ -1,3 +1,4 @@
+import { BoundaryRules, type Rule } from './BoundaryRules';
 import { useEffect, useState } from 'react';
 import type { AgentContextReference } from '../session';
 
@@ -10,13 +11,14 @@ interface Finding {
   id: string;
   code: string;
   severity: 'error' | 'warning';
-  category: 'compiler' | 'analyzer' | 'unused';
+  category: 'compiler' | 'analyzer' | 'unused' | 'architecture';
   message: string;
   sourceLocation: string;
 }
 
 interface Update {
   findings?: Finding[];
+  rules?: Rule[];
   status: 'loading' | 'ready' | 'notApplicable' | 'error';
 }
 
@@ -67,6 +69,7 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
       {update.status === 'error' && <p role="alert">Analysis failed. Check the project and installed SDK.</p>}
       {update.status === 'ready' && (
         <>
+          <BoundaryRules rules={update.rules ?? []} refresh={() => setRevision((value) => value + 1)} />
           <div className="analysis-filters">
             <label>Severity
               <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
@@ -81,18 +84,20 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
                 <option value="compiler">Compiler</option>
                 <option value="analyzer">Analyzer</option>
                 <option value="unused">Unused symbols</option>
+                <option value="architecture">Architecture</option>
               </select>
             </label>
           </div>
           {!visible.length && <p role="status">{update.findings?.length
-            ? 'No findings match these filters.' : 'No findings on changed lines.'}</p>}
+            ? 'No findings match these filters.' : update.rules?.length ? 'No boundary violations or findings on changed lines.' : 'No findings on changed lines.'}</p>}
           <div className="analysis-list">
             {visible.map(({ id, code, message, severity, category, sourceLocation }) => {
+              const kind = category === 'architecture' ? 'boundary-violation' : 'diagnostic';
               return (
                 <button key={id} type="button" className="analysis-item"
-                  aria-pressed={selectedContext?.kind === 'diagnostic' && selectedContext.id === id}
+                  aria-pressed={selectedContext?.kind === kind && selectedContext.id === id}
                   onClick={() => onSelectContext({
-                    kind: 'diagnostic', id, label: code, summary: message, sourceLocation,
+                    kind, id, label: code, summary: message, sourceLocation,
                   })}>
                   <strong data-severity={severity}>{code} · {severity}</strong>
                   <span>{category}</span>

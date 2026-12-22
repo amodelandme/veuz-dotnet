@@ -19,7 +19,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         return true;
     });
 
-    public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
+    public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, BoundaryRule[] rules, CancellationToken ct)
     {
         var diff = new AnalysisDiff(repo, git);
         var files = await git.ListFilesAsync(repo.RootPath, "*.csproj", includeTracked: true, ct);
@@ -33,11 +33,11 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         await ProjectInputs.ValidateAsync(repo, projects, runner, ct);
         _ = Sdk.Value;
         await diff.LoadAsync(ct);
-        return await InspectAsync(repo, projects, diff, ct);
+        return await InspectAsync(repo, projects, diff, rules, ct);
     }
 
     private static async Task<Finding[]> InspectAsync(
-        TargetRepo repo, HashSet<string> projects, AnalysisDiff diff, CancellationToken ct)
+        TargetRepo repo, HashSet<string> projects, AnalysisDiff diff, BoundaryRule[] rules, CancellationToken ct)
     {
         using var workspace = MSBuildWorkspace.Create();
         foreach (var path in projects)
@@ -60,6 +60,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         foreach (var project in workspace.CurrentSolution.Projects)
         {
             if (project.FilePath is null || !projects.Contains(project.FilePath)) continue;
+            if (rules.Length > 0) await BoundaryChecks.InspectAsync(project, repo, rules, findings, ct);
             var changed = project.Documents.Where(d => d.FilePath is { } path
                 && diff.HasChanges(repo.ToRelativePath(path))).ToArray();
             if (changed.Length == 0) continue;
@@ -102,7 +103,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
                 }
             }
         }
-        return findings.OrderBy(f => f.SourceLocation).ThenBy(f => f.Code).ToArray();
+        return findings.OrderBy(f => f.SourceLocation, StringComparer.Ordinal).ThenBy(f => f.Code, StringComparer.Ordinal).ToArray();
 
         string? LocationOf(Location location)
         {

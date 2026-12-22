@@ -14,9 +14,9 @@ internal enum AnalysisStatus { Loading, Ready, NotApplicable, Error }
 internal enum FindingSeverity { Error, Warning }
 
 [JsonConverter(typeof(WireEnum<FindingCategory>))]
-internal enum FindingCategory { Compiler, Analyzer, Unused }
+internal enum FindingCategory { Compiler, Analyzer, Unused, Architecture }
 
-internal sealed record AnalysisUpdate(AnalysisStatus Status, IReadOnlyList<Finding> Findings);
+internal sealed record AnalysisUpdate(AnalysisStatus Status, IReadOnlyList<Finding> Findings, BoundaryRule[]? Rules = null);
 
 internal sealed record Finding(
     string Code, FindingSeverity Severity, FindingCategory Category, string Message, string SourceLocation)
