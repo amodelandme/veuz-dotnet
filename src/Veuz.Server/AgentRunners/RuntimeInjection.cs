@@ -78,6 +78,11 @@ internal static partial class RuntimeInjection
             var prefix = $"mcp_servers.{server.Name}";
 
             args.Add("-c");
+            if (server.HttpUrl is { } url)
+            {
+                args.Add($"{prefix}.url={QuoteTomlString(url)}");
+                continue;
+            }
             args.Add($"{prefix}.command={QuoteTomlString(server.Command)}");
 
             if (server.Args.Count > 0)
@@ -114,6 +119,11 @@ internal static partial class RuntimeInjection
         foreach (var server in servers)
         {
             ValidateMcpServerOrThrow(server);
+            if (server.HttpUrl is { } url)
+            {
+                mcpServers[server.Name] = new { httpUrl = url };
+                continue;
+            }
             var entry = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 ["command"] = server.Command,
@@ -167,7 +177,7 @@ internal static partial class RuntimeInjection
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(server.Command))
+        if (server.HttpUrl is null && string.IsNullOrWhiteSpace(server.Command))
         {
             error = $"MCP server '{server.Name}' must define a Command.";
             return false;

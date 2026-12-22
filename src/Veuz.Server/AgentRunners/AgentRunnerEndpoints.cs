@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
+using Veuz.Server.Analysis;
 using Veuz.Server.Hosting;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
@@ -27,6 +28,8 @@ internal static class AgentRunnerEndpoints
 
         group.MapPost("/stream", async (
             StartAgentRunRequest request,
+            HttpContext http,
+            IRoslynAnalyzer roslyn,
             TargetRepoContext targetRepoContext,
             SessionStore sessionStore,
             Stage1FeedbackQueue feedbackQueue,
@@ -78,7 +81,17 @@ internal static class AgentRunnerEndpoints
                     detail: "Model names must not start with '-' or contain control characters.");
             }
 
-            var mcpServers = options.Value.McpServers;
+            var mcpServers = options.Value.McpServers.ToList();
+            if (await roslyn.HasProjectsAsync(repo, ct))
+            {
+                var name = "roslyn";
+                while (mcpServers.Any(s => s.Name == name)) name = "veuz-" + name;
+                mcpServers.Add(new McpServerConfig
+                {
+                    Name = name,
+                    HttpUrl = $"http://127.0.0.1:{http.Connection.LocalPort}{RoslynMcp.Path}/{repo.OpenId}",
+                });
+            }
             foreach (var server in mcpServers)
             {
                 if (!RuntimeInjection.TryValidateMcpServer(server, out var mcpError))

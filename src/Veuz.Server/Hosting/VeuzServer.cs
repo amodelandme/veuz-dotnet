@@ -51,9 +51,14 @@ internal static class VeuzServer
         });
         builder.Services.AddSingleton<GitClient>();
         builder.Services.AddSingleton<CodeAnalysis>();
+        builder.Services.AddSingleton<IRoslynAnalyzer, RoslynAnalyzer>();
+        builder.Services.AddSingleton<ICodeAnalyzer>(sp => sp.GetRequiredService<IRoslynAnalyzer>());
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddMcpServer()
+            .WithHttpTransport(o => o.SessionMode = ModelContextProtocol.AspNetCore.HttpServerSessionMode.Stateless)
+            .WithTools<RoslynTools>();
         builder.Services.AddSingleton(sp => new SessionJsonSidecarStore<BoundaryRule[]>(
             sp.GetRequiredService<SessionStore>(), "boundaries.json"));
-        builder.Services.AddSingleton<ICodeAnalyzer, RoslynAnalyzer>();
         builder.Services.AddSingleton<DocWatchService>();
         builder.Services.AddSingleton<DocCommentStore>();
         builder.Services.AddSingleton<DocEditQueueStore>();
@@ -104,6 +109,7 @@ internal static class VeuzServer
         });
 
         app.MapTargetRepoEndpoints();
+        app.MapRoslynMcp();
         app.MapPut("/api/analysis/rules", BoundaryRule.SaveAsync);
         app.MapGet("/api/analysis/events", (TargetRepoContext context, CodeAnalysis analysis, CancellationToken ct) =>
             context.Current is null ? Results.NotFound() : Results.ServerSentEvents(analysis.Events(ct)));

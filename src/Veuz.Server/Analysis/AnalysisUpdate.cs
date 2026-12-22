@@ -17,7 +17,13 @@ internal enum FindingSeverity { Error, Warning }
 internal enum FindingCategory { Compiler, Analyzer, Unused, Architecture }
 
 internal sealed record AnalysisUpdate(AnalysisStatus Status, IReadOnlyList<Finding> Findings,
-    IReadOnlyList<BoundaryRule>? Rules = null, IReadOnlyDictionary<string, GraphSymbol>? Symbols = null);
+    IReadOnlyList<BoundaryRule>? Rules = null, IReadOnlyDictionary<string, GraphSymbol>? Symbols = null)
+{
+    [JsonIgnore]
+    public IReadOnlyList<ProjectDependency> ProjectDependencies { get; init; } = [];
+}
+
+internal sealed record ProjectDependency(string From, string To, string SourceLocation);
 
 internal sealed record Finding(
     string Code, FindingSeverity Severity, FindingCategory Category, string Message, string SourceLocation,

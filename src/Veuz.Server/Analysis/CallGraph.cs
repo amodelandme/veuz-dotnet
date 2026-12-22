@@ -24,7 +24,7 @@ internal sealed class CallGraph(TargetRepo repo)
                 {
                     if (model.GetDeclaredSymbol(node, ct) is { } declared) Add(declared);
                 }
-                if (node is not (InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax)
+                if (node is not (InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax or ConstructorInitializerSyntax)
                     || model.GetSymbolInfo(node, ct).Symbol is not IMethodSymbol target
                     || Owner(model, node, ct) is not { } caller) continue;
                 var from = Add(caller);
