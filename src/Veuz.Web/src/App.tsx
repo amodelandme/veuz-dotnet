@@ -56,6 +56,7 @@ export function App() {
       <main className={`app-main${showBottomDock ? ' app-main--docked' : ''}`}>
         <div className={showBottomDock ? 'app-main__content' : 'app-main__stage-direct'}>
           <StageView
+            key={repoKey}
             stage={activeStage}
             repoKey={repoKey}
             session={sessionState.session}

@@ -10,7 +10,7 @@ using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IConfiguration configuration) : ICodeAnalyzer
+internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : ICodeAnalyzer
 {
     // Register before any method referencing MSBuild types is JIT compiled.
     private static readonly Lazy<bool> Sdk = new(() =>
@@ -19,7 +19,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IC
         return true;
     });
 
-    public async Task<AnalysisUpdate?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
+    public async Task<AnalysisUpdate?> AnalyzeAsync(TargetRepo repo, BoundaryRule[] rules, CancellationToken ct)
     {
         var diff = new AnalysisDiff(repo, git);
         var files = await git.ListFilesAsync(repo.RootPath, "*.csproj", includeTracked: true, ct);
@@ -33,11 +33,11 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IC
         await ProjectInputs.ValidateAsync(repo, projects, runner, ct);
         _ = Sdk.Value;
         await diff.LoadAsync(ct);
-        return await InspectAsync(repo, projects, diff, ct);
+        return await InspectAsync(repo, projects, diff, rules, ct);
     }
 
-    private async Task<AnalysisUpdate> InspectAsync(
-        TargetRepo repo, HashSet<string> projects, AnalysisDiff diff, CancellationToken ct)
+    private static async Task<AnalysisUpdate> InspectAsync(
+        TargetRepo repo, HashSet<string> projects, AnalysisDiff diff, BoundaryRule[] rules, CancellationToken ct)
     {
         using var workspace = MSBuildWorkspace.Create();
         foreach (var path in projects)
@@ -57,8 +57,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IC
         }
 
         var findings = new HashSet<Finding>();
-        var rules = configuration.GetSection("Veuz:Boundaries").GetChildren().ToArray();
-        var graph = new CallGraph(repo, rules);
+        var graph = new CallGraph(repo);
         foreach (var project in workspace.CurrentSolution.Projects)
         {
             if (project.FilePath is null || !projects.Contains(project.FilePath)) continue;
@@ -66,7 +65,8 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IC
                 && diff.HasChanges(repo.ToRelativePath(path))).ToArray();
             var compilation = await project.GetCompilationAsync(ct)
                 ?? throw new InvalidOperationException("Could not compile project.");
-            await graph.IndexAsync(project, compilation, findings, LocationOf, ct);
+            await graph.IndexAsync(project, compilation, ct);
+            if (rules.Length > 0) await BoundaryChecks.InspectAsync(project, repo, rules, diff, findings, graph, ct);
             if (changed.Length == 0) continue;
             var analyzers = project.AnalyzerReferences.SelectMany(r => r.GetAnalyzers(project.Language)).ToImmutableArray();
             var diagnostics = analyzers.IsEmpty ? compilation.GetDiagnostics(ct)
@@ -108,7 +108,8 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IC
                 }
             }
         }
-        return new(AnalysisStatus.Ready, findings.OrderBy(f => f.SourceLocation).ThenBy(f => f.Code).ToArray(), graph.Symbols);
+        return new(AnalysisStatus.Ready, findings.OrderBy(f => f.SourceLocation, StringComparer.Ordinal)
+            .ThenBy(f => f.Code, StringComparer.Ordinal).ToArray(), rules, graph.Symbols);
 
         string? LocationOf(Location location)
         {

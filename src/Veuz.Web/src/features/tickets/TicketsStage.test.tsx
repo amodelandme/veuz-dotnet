@@ -410,6 +410,8 @@ it('keeps the chosen Lead Issue when switching to Live Work and distinguishes un
   expect(inspector.getByText('No branch matched #103.')).toBeVisible();
   expect(inspector.getByText('Blocked by #101')).toBeVisible();
   expect(inspector.getByText('No criteria listed.')).toBeVisible();
+  await user.click(nav.getByRole('button', { name: /Final Review/i }));
+  expect(fetch).toHaveBeenCalledWith('/api/review?leadIssue=200', expect.anything());
 });
 
 it('distinguishes unavailable Git inspection from a checkout without a ticket match', async () => {

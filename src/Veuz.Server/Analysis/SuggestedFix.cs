@@ -27,6 +27,12 @@ internal static class SuggestedFix
         return null;
     }
 
+    public static string ForReference(SimpleNameSyntax name, CancellationToken ct)
+    {
+        var reference = name.AncestorsAndSelf().OfType<NameSyntax>().Last();
+        return Preview(name.SyntaxTree, reference.Span, $"I{name}", ct);
+    }
+
     public static string ForCall(SyntaxNode call, string receiver, CancellationToken ct)
     {
         if (call is InvocationExpressionSyntax invocation)

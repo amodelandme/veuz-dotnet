@@ -12,6 +12,8 @@ import {
 } from './ticketsApi';
 
 interface TicketsStageProps {
+  initialLead?: number | null;
+  onLeadChange?: (number: number) => void;
   repoKey: string;
   liveWork?: boolean;
   selectedContext: AgentContextReference | null;
@@ -24,6 +26,8 @@ interface TicketsStageProps {
  * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
  */
 export function TicketsStage({
+  initialLead = null,
+  onLeadChange,
   liveWork = false,
   repoKey,
   selectedContext,
@@ -32,7 +36,7 @@ export function TicketsStage({
   const [triageSelected, setTriage] = useState(false);
   const triage = !liveWork && triageSelected;
   const leadSelectId = useId();
-  const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(null);
+  const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(initialLead);
   const [refreshCounter, setRefreshCounter] = useState(0);
   const [result, setResult] = useState<{
     board: GitHubBoardResponse;
@@ -54,6 +58,7 @@ export function TicketsStage({
       .then((data) => {
         if (!controller.signal.aborted) {
           setResult({ board: data, lead: selectedLeadNumber, liveWork });
+          if (selectedLeadNumber === null && data.leadIssue) onLeadChange?.(data.leadIssue.number);
           setLoading(false);
         }
       })
@@ -68,7 +73,7 @@ export function TicketsStage({
     return () => {
       controller.abort();
     };
-  }, [repoKey, selectedLeadNumber, refreshCounter, liveWork, triage]);
+  }, [repoKey, selectedLeadNumber, refreshCounter, liveWork, triage, onLeadChange]);
 
   const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
 
@@ -134,6 +139,7 @@ export function TicketsStage({
                   const next = Number(event.target.value);
                   if (Number.isInteger(next) && next > 0) {
                     setSelectedLeadNumber(next);
+                    onLeadChange?.(next);
                   }
                 }}
               >
