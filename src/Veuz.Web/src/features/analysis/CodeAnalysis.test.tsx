@@ -97,7 +97,7 @@ it('filters Architecture violations, attaches their locations and saves new rule
   await user.type(screen.getByLabelText('To'), 'Data');
   await user.click(screen.getByRole('button', { name: 'Add rule' }));
   expect(save).toHaveBeenCalledWith('/api/analysis/rules', expect.objectContaining({ method: 'PUT', body: expect.stringContaining('UI2') }));
-  expect(screen.getByText(/loading code analysis/i)).toBeVisible();
+  expect(await screen.findByText(/loading code analysis/i)).toBeVisible();
 });
 
 it('inspects a forbidden call, previews the diff and follows both directions from the prompt bar', async () => {
