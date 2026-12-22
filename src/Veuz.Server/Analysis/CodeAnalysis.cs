@@ -6,7 +6,7 @@ namespace Veuz.Server.Analysis;
 internal interface ICodeAnalyzer
 {
     // Null means this analyzer does not support the Target Repo.
-    Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct);
+    Task<AnalysisUpdate?> AnalyzeAsync(TargetRepo repo, CancellationToken ct);
 }
 
 internal sealed class CodeAnalysis(IEnumerable<ICodeAnalyzer> analyzers, ILogger<CodeAnalysis> logger) : IDisposable
@@ -61,8 +61,8 @@ internal sealed class CodeAnalysis(IEnumerable<ICodeAnalyzer> analyzers, ILogger
         {
             foreach (var analyzer in analyzers)
             {
-                if (await analyzer.AnalyzeAsync(repo, ct) is { } findings)
-                    return new(AnalysisStatus.Ready, findings);
+                if (await analyzer.AnalyzeAsync(repo, ct) is { } update)
+                    return update;
             }
             return new(AnalysisStatus.NotApplicable, []);
         }

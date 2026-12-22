@@ -10,7 +10,7 @@ using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : ICodeAnalyzer
+internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner, IConfiguration configuration) : ICodeAnalyzer
 {
     // Register before any method referencing MSBuild types is JIT compiled.
     private static readonly Lazy<bool> Sdk = new(() =>
@@ -19,7 +19,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         return true;
     });
 
-    public async Task<IReadOnlyList<Finding>?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
+    public async Task<AnalysisUpdate?> AnalyzeAsync(TargetRepo repo, CancellationToken ct)
     {
         var diff = new AnalysisDiff(repo, git);
         var files = await git.ListFilesAsync(repo.RootPath, "*.csproj", includeTracked: true, ct);
@@ -36,7 +36,7 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         return await InspectAsync(repo, projects, diff, ct);
     }
 
-    private static async Task<Finding[]> InspectAsync(
+    private async Task<AnalysisUpdate> InspectAsync(
         TargetRepo repo, HashSet<string> projects, AnalysisDiff diff, CancellationToken ct)
     {
         using var workspace = MSBuildWorkspace.Create();
@@ -57,14 +57,17 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
         }
 
         var findings = new HashSet<Finding>();
+        var rules = configuration.GetSection("Veuz:Boundaries").GetChildren().ToArray();
+        var graph = new CallGraph(repo, rules);
         foreach (var project in workspace.CurrentSolution.Projects)
         {
             if (project.FilePath is null || !projects.Contains(project.FilePath)) continue;
             var changed = project.Documents.Where(d => d.FilePath is { } path
                 && diff.HasChanges(repo.ToRelativePath(path))).ToArray();
-            if (changed.Length == 0) continue;
             var compilation = await project.GetCompilationAsync(ct)
                 ?? throw new InvalidOperationException("Could not compile project.");
+            await graph.IndexAsync(project, compilation, findings, LocationOf, ct);
+            if (changed.Length == 0) continue;
             var analyzers = project.AnalyzerReferences.SelectMany(r => r.GetAnalyzers(project.Language)).ToImmutableArray();
             var diagnostics = analyzers.IsEmpty ? compilation.GetDiagnostics(ct)
                 : await compilation.WithAnalyzers(analyzers, project.AnalyzerOptions).GetAllDiagnosticsAsync(ct);
@@ -81,7 +84,8 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
                 };
                 findings.Add(new(diagnostic.Id, diagnostic.Severity == DiagnosticSeverity.Error
                     ? FindingSeverity.Error : FindingSeverity.Warning,
-                    category, diagnostic.GetMessage(), location));
+                    category, diagnostic.GetMessage(), location, graph.SymbolAt(compilation, diagnostic.Location, ct),
+                    SuggestedFix.For(diagnostic.Id, diagnostic.Location, ct)));
             }
 
             foreach (var document in changed)
@@ -98,11 +102,13 @@ internal sealed class RoslynAnalyzer(GitClient git, ICliProcessRunner runner) : 
 
                     var references = await SymbolFinder.FindReferencesAsync(symbol, project.Solution, ct);
                     if (!references.Any(r => r.Locations.Any()))
-                        findings.Add(new("VEUZ001", FindingSeverity.Warning, FindingCategory.Unused, $"Private method '{symbol.Name}' is unused.", location));
+                        findings.Add(new("VEUZ001", FindingSeverity.Warning, FindingCategory.Unused, $"Private method '{symbol.Name}' is unused.", location,
+                            graph.SymbolAt(compilation, method.Identifier.GetLocation(), ct),
+                            SuggestedFix.For("VEUZ001", method.Identifier.GetLocation(), ct)));
                 }
             }
         }
-        return findings.OrderBy(f => f.SourceLocation).ThenBy(f => f.Code).ToArray();
+        return new(AnalysisStatus.Ready, findings.OrderBy(f => f.SourceLocation).ThenBy(f => f.Code).ToArray(), graph.Symbols);
 
         string? LocationOf(Location location)
         {

@@ -1,3 +1,5 @@
+import { SymbolInspector, type Symbols } from './SymbolInspector';
+import './analysis.css';
 import { useEffect, useState } from 'react';
 import type { AgentContextReference } from '../session';
 
@@ -6,16 +8,19 @@ interface Props {
   onSelectContext: (context: AgentContextReference) => void;
 }
 
-interface Finding {
+export interface Finding {
+  symbolId?: string | null;
+  suggestedFix?: string | null;
   id: string;
   code: string;
   severity: 'error' | 'warning';
-  category: 'compiler' | 'analyzer' | 'unused';
+  category: 'compiler' | 'analyzer' | 'unused' | 'architecture';
   message: string;
   sourceLocation: string;
 }
 
 interface Update {
+  symbols?: Symbols;
   findings?: Finding[];
   status: 'loading' | 'ready' | 'notApplicable' | 'error';
 }
@@ -54,7 +59,11 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
     (item) => (!severity || item.severity === severity) && (!category || item.category === category),
   );
 
+  const finding = update.findings?.find(item => item.id === selectedContext?.id);
+  const symbolId = selectedContext?.kind === 'call-graph-symbol' ? selectedContext.id : finding?.symbolId;
+
   return (
+    <div className="analysis-layout">
     <section className="panel analysis" aria-label="Diagnostics">
       <div className="analysis-header">
         <h2>Diagnostics {update.status === 'ready' && <span>{visible.length}</span>}</h2>
@@ -80,6 +89,7 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
                 <option value="">All categories</option>
                 <option value="compiler">Compiler</option>
                 <option value="analyzer">Analyzer</option>
+                <option value="architecture">Architecture</option>
                 <option value="unused">Unused symbols</option>
               </select>
             </label>
@@ -90,9 +100,9 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
             {visible.map(({ id, code, message, severity, category, sourceLocation }) => {
               return (
                 <button key={id} type="button" className="analysis-item"
-                  aria-pressed={selectedContext?.kind === 'diagnostic' && selectedContext.id === id}
+                  aria-pressed={finding?.id === id}
                   onClick={() => onSelectContext({
-                    kind: 'diagnostic', id, label: code, summary: message, sourceLocation,
+                    kind: category === 'architecture' ? 'boundary-violation' : 'diagnostic', id, label: code, summary: message, sourceLocation,
                   })}>
                   <strong data-severity={severity}>{code} · {severity}</strong>
                   <span>{category}</span>
@@ -105,5 +115,10 @@ export function CodeAnalysis({ selectedContext, onSelectContext }: Props) {
         </>
       )}
     </section>
+    {update.status === 'ready' && (
+      <SymbolInspector key={selectedContext?.id} symbols={update.symbols ?? {}} symbolId={symbolId}
+        finding={finding} onSelect={onSelectContext} />
+    )}
+    </div>
   );
 }

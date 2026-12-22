@@ -28,9 +28,9 @@ async function openStage() {
   await user.click(screen.getByRole('button', { name: /code analysis/i }));
   return {
     user,
-    emit(status: string, findings: unknown[] = []) {
+    emit(status: string, findings: unknown[] = [], symbols = {}) {
       act(() => {
-        source.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ status, findings }) }));
+        source.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ status, findings, symbols }) }));
       });
     },
   };
@@ -71,4 +71,29 @@ it('lets users refresh after a change', async () => {
   expect(screen.getByText(/loading code analysis/i)).toBeVisible();
   emit('ready');
   expect(screen.getByText(/no findings on changed lines/i)).toBeVisible();
+});
+
+it('inspects a forbidden call, previews the diff and follows both directions from the prompt bar', async () => {
+  const { user, emit } = await openStage();
+  emit('ready', [{
+    id: 'v', category: 'architecture', severity: 'error', code: 'DOMAIN01',
+    sourceLocation: 'Service.cs:4:5', symbolId: 'run', message: 'Forbidden call',
+    suggestedFix: '-Db.Save();\n+port.Save();',
+  }], {
+    run: { label: 'Service.Run()', incoming: [], outgoing: [{ id: 'save', ruleId: 'DOMAIN01' }], stability: 0 },
+    save: { label: 'Db.Save()', incoming: [{ id: 'run', ruleId: 'DOMAIN01' }], outgoing: [], stability: 1 },
+  });
+  await user.click(screen.getByRole('button', { name: /DOMAIN01.*Forbidden/ }));
+  expect(screen.getByText('Boundary')).toBeVisible();
+  expect(screen.getByText('Outgoing (1)')).toBeVisible();
+  expect(screen.getByText('Stability 0%')).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: 'Suggested Fix' }));
+  expect(screen.getByText('+port.Save();')).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: 'Call Graph' }));
+  await user.click(screen.getByRole('button', { name: /DOMAIN01.*Db.Save/ }));
+  expect(screen.getByRole('button', { name: /Remove context Db.Save/ })).toBeVisible();
+  expect(screen.getByText('Incoming (1)')).toBeVisible();
+  expect(screen.getByText('Stability 100%')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /DOMAIN01.*Service.Run/ }));
+  expect(screen.getByRole('button', { name: /Remove context Service.Run/ })).toBeVisible();
 });
