@@ -11,10 +11,12 @@ internal sealed class FakeCliProcessRunner(
     Func<CancellationToken, IAsyncEnumerable<string>>? lineStreamFactory = null) : ICliProcessRunner
 {
     private readonly List<CliProcessInvocation> _invocations = [];
+    private int _wasCanceled;
+    private int _wasDisposed;
 
     public IReadOnlyList<CliProcessInvocation> Invocations => _invocations;
-    public bool WasCanceled { get; private set; }
-    public bool WasDisposed { get; private set; }
+    public bool WasCanceled => Volatile.Read(ref _wasCanceled) != 0;
+    public bool WasDisposed => Volatile.Read(ref _wasDisposed) != 0;
 
     public ICliProcessHandle Start(CliProcessInvocation invocation)
     {
@@ -25,8 +27,8 @@ internal sealed class FakeCliProcessRunner(
             stderr,
             exitCode,
             lineStreamFactory,
-            () => WasCanceled = true,
-            () => WasDisposed = true);
+            () => Volatile.Write(ref _wasCanceled, 1),
+            () => Volatile.Write(ref _wasDisposed, 1));
     }
 
     private sealed class FakeCliProcessHandle(
@@ -73,7 +75,16 @@ internal sealed class FakeCliProcessRunner(
             }
         }
 
-        public Task<string> ReadStandardErrorAsync(CancellationToken ct) => Task.FromResult(stderr);
+        public Task<string> ReadStandardErrorAsync(CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                onCanceled();
+                return Task.FromCanceled<string>(ct);
+            }
+
+            return Task.FromResult(stderr);
+        }
 
         public Task<int> WaitForExitAsync(CancellationToken ct)
         {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace Veuz.Server.AgentRunners;
 
@@ -19,6 +20,9 @@ internal sealed class ProcessCliRunner : ICliProcessRunner
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = invocation.StandardInput is not null,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = invocation.StandardInput is not null ? new UTF8Encoding(false) : null,
             CreateNoWindow = true,
         };
 
@@ -51,7 +55,7 @@ internal sealed class ProcessCliRunner : ICliProcessRunner
         private readonly CancellationTokenSource _lifetimeCts = new();
         private readonly Task<string> _stderrTask;
         private readonly Task _stdinTask;
-        private bool _disposed;
+        private int _disposed;
 
         public ProcessCliHandle(Process process, string? standardInput)
         {
@@ -90,8 +94,15 @@ internal sealed class ProcessCliRunner : ICliProcessRunner
 
         public async Task<string> ReadStandardErrorAsync(CancellationToken ct)
         {
-            await _stdinTask.WaitAsync(ct);
-            return await _stderrTask.WaitAsync(ct);
+            try
+            {
+                return await _stderrTask.WaitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKill(_process);
+                throw;
+            }
         }
 
         public async Task<int> WaitForExitAsync(CancellationToken ct)
@@ -111,12 +122,11 @@ internal sealed class ProcessCliRunner : ICliProcessRunner
 
         public async ValueTask DisposeAsync()
         {
-            if (_disposed)
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
             {
                 return;
             }
 
-            _disposed = true;
             await _lifetimeCts.CancelAsync();
             TryKill(_process);
 

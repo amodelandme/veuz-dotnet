@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -33,12 +34,7 @@ internal static partial class RuntimeInjection
     public static string ComposePromptWithSkills(string prompt, IReadOnlyList<BundledSkill>? skills)
     {
         var skillsBlock = FormatSkillsBlock(skills);
-        if (skillsBlock is null)
-        {
-            return prompt;
-        }
-
-        return $"{skillsBlock}\n\n## User Request\n{prompt}";
+        return skillsBlock is null ? prompt : $"{skillsBlock}\n\n## User Request\n{prompt}";
     }
 
     public static IReadOnlyList<string> BuildCodexMcpOverrides(IReadOnlyList<McpServerConfig>? servers)
@@ -51,25 +47,17 @@ internal static partial class RuntimeInjection
         var args = new List<string>();
         foreach (var server in servers)
         {
-            ValidateMcpServer(server);
+            ValidateMcpServerOrThrow(server);
             var prefix = $"mcp_servers.{server.Name}";
 
-            if (!string.IsNullOrWhiteSpace(server.Command))
-            {
-                args.Add("-c");
-                args.Add($"{prefix}.command={QuoteTomlString(server.Command)}");
+            args.Add("-c");
+            args.Add($"{prefix}.command={QuoteTomlString(server.Command)}");
 
-                if (server.Args.Count > 0)
-                {
-                    var items = string.Join(", ", server.Args.Select(QuoteTomlString));
-                    args.Add("-c");
-                    args.Add($"{prefix}.args=[{items}]");
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(server.Url))
+            if (server.Args.Count > 0)
             {
+                var items = string.Join(", ", server.Args.Select(QuoteTomlString));
                 args.Add("-c");
-                args.Add($"{prefix}.url={QuoteTomlString(server.Url)}");
+                args.Add($"{prefix}.args=[{items}]");
             }
 
             if (server.Env.Count > 0)
@@ -98,19 +86,14 @@ internal static partial class RuntimeInjection
         var mcpServers = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (var server in servers)
         {
-            ValidateMcpServer(server);
-            var entry = new Dictionary<string, object>(StringComparer.Ordinal);
-            if (!string.IsNullOrWhiteSpace(server.Command))
+            ValidateMcpServerOrThrow(server);
+            var entry = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                entry["command"] = server.Command;
-                if (server.Args.Count > 0)
-                {
-                    entry["args"] = server.Args;
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(server.Url))
+                ["command"] = server.Command,
+            };
+            if (server.Args.Count > 0)
             {
-                entry["url"] = server.Url;
+                entry["args"] = server.Args;
             }
 
             if (server.Env.Count > 0)
@@ -121,6 +104,7 @@ internal static partial class RuntimeInjection
             mcpServers[server.Name] = entry;
         }
 
+        var runtimeRoot = Path.Combine(sessionDirectory, "runtime");
         var runFolderName = $"gemini-{Guid.NewGuid():N}";
         if (!PathContainment.TryResolve(sessionDirectory, Path.Combine("runtime", runFolderName), out var runDir))
         {
@@ -128,19 +112,18 @@ internal static partial class RuntimeInjection
         }
 
         Directory.CreateDirectory(runDir);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(runDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
         var settingsPath = Path.Combine(runDir, "settings.json");
-        var staged = new StagedRuntimeFile(runDir, settingsPath);
+        var staged = new StagedRuntimeFile(runtimeRoot, runDir);
         try
         {
-            await using var stream = new FileStream(
-                settingsPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                4096,
-                useAsync: true);
+            await using var stream = CreateOwnerOnlyFile(settingsPath);
             await JsonSerializer.SerializeAsync(stream, new { mcpServers }, options: null, ct);
-            return staged;
+            return new StagedRuntimeFile(runtimeRoot, runDir, settingsPath);
         }
         catch
         {
@@ -149,20 +132,49 @@ internal static partial class RuntimeInjection
         }
     }
 
-    public static void ValidateMcpServer(McpServerConfig server)
+    public static bool TryValidateMcpServer(McpServerConfig server, [NotNullWhen(false)] out string? error)
     {
         if (!ValidServerNameRegex().IsMatch(server.Name))
         {
-            throw new InvalidOperationException($"Invalid MCP server name '{server.Name}'.");
+            error = $"Invalid MCP server name '{server.Name}'.";
+            return false;
         }
 
-        var hasCommand = !string.IsNullOrWhiteSpace(server.Command);
-        var hasUrl = !string.IsNullOrWhiteSpace(server.Url);
-        if (hasCommand == hasUrl)
+        if (string.IsNullOrWhiteSpace(server.Command))
         {
-            throw new InvalidOperationException(
-                $"MCP server '{server.Name}' must define exactly one of Command or Url.");
+            error = $"MCP server '{server.Name}' must define a Command.";
+            return false;
         }
+
+        error = null;
+        return true;
+    }
+
+    private static void ValidateMcpServerOrThrow(McpServerConfig server)
+    {
+        if (!TryValidateMcpServer(server, out var error))
+        {
+            throw new InvalidOperationException(error);
+        }
+    }
+
+    private static FileStream CreateOwnerOnlyFile(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+        }
+
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            BufferSize = 4096,
+            Options = FileOptions.Asynchronous,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        };
+        return new FileStream(path, options);
     }
 
     private static string QuoteTomlString(string value)
@@ -212,7 +224,7 @@ internal static partial class RuntimeInjection
         return builder.ToString();
     }
 
-    [GeneratedRegex("^[a-zA-Z0-9_-]+$")]
+    [GeneratedRegex(@"^[a-zA-Z0-9_-]+\z")]
     private static partial Regex ValidServerNameRegex();
 }
 
@@ -220,7 +232,7 @@ internal static partial class RuntimeInjection
 /// Tracks a temporary runtime config directory staged outside the Target Repo and removes it
 /// when the Agent Runner turn completes, fails, or is canceled.
 /// </summary>
-internal sealed class StagedRuntimeFile(string directoryPath, string filePath) : IAsyncDisposable
+internal sealed class StagedRuntimeFile(string runtimeRoot, string directoryPath, string filePath = "") : IAsyncDisposable
 {
     public string FilePath => filePath;
 
@@ -232,8 +244,13 @@ internal sealed class StagedRuntimeFile(string directoryPath, string filePath) :
             {
                 Directory.Delete(directoryPath, recursive: true);
             }
+
+            if (Directory.Exists(runtimeRoot) && !Directory.EnumerateFileSystemEntries(runtimeRoot).Any())
+            {
+                Directory.Delete(runtimeRoot);
+            }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best effort cleanup of external runtime staging folder.
         }

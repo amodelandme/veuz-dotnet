@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Veuz.Server.Hosting;
@@ -11,7 +13,8 @@ internal static class AgentRunnerEndpoints
 {
     private static readonly JsonSerializerOptions SseJsonOptions = new(JsonSerializerDefaults.Web)
     {
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new LowercaseEventKindConverter() },
     };
 
     public static IEndpointRouteBuilder MapAgentRunnerEndpoints(this IEndpointRouteBuilder app)
@@ -19,7 +22,6 @@ internal static class AgentRunnerEndpoints
         var group = app.MapGroup("/api/agent/runs");
 
         group.MapPost("/stream", async (
-            HttpContext httpContext,
             StartAgentRunRequest request,
             TargetRepoContext targetRepoContext,
             SessionStore sessionStore,
@@ -52,6 +54,27 @@ internal static class AgentRunnerEndpoints
                     detail: "Provide a non-empty prompt to send to the Agent Runner.");
             }
 
+            var model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
+            if (model is not null && (model.StartsWith('-') || model.Any(char.IsControl)))
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Invalid model identifier.",
+                    detail: "Model names must not start with '-' or contain control characters.");
+            }
+
+            var mcpServers = options.Value.McpServers;
+            foreach (var server in mcpServers)
+            {
+                if (!RuntimeInjection.TryValidateMcpServer(server, out var mcpError))
+                {
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Invalid MCP server configuration.",
+                        detail: mcpError);
+                }
+            }
+
             var skillResult = await skillCatalog.LoadAsync(request.SkillIds, ct);
             if (!skillResult.Success)
             {
@@ -75,9 +98,9 @@ internal static class AgentRunnerEndpoints
                 Prompt: request.Prompt.Trim(),
                 TargetRepo: repo,
                 SessionDirectory: sessionStore.GetSessionDirectory(repo),
-                Model: string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+                Model: model,
                 Skills: skillResult.Skills,
-                McpServers: options.Value.McpServers);
+                McpServers: mcpServers);
 
             return new SseAgentRunResult(runner, turnRequest);
         });
@@ -99,16 +122,48 @@ internal static class AgentRunnerEndpoints
             {
                 await foreach (var agentEvent in runner.RunTurnAsync(turnRequest, ct))
                 {
-                    var payload = JsonSerializer.Serialize(agentEvent, SseJsonOptions);
-                    await httpContext.Response.WriteAsync($"event: {agentEvent.Kind}\ndata: {payload}\n\n", ct);
-                    await httpContext.Response.Body.FlushAsync(ct);
+                    await WriteEventAsync(httpContext.Response, agentEvent, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 // Client disconnected or canceled the SSE stream; the runner already terminated the CLI process.
             }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    await WriteEventAsync(
+                        httpContext.Response,
+                        new AgentRunnerEvent(AgentRunnerEventKind.Error, Text: ex.Message, IsError: true),
+                        ct);
+                    await WriteEventAsync(
+                        httpContext.Response,
+                        new AgentRunnerEvent(AgentRunnerEventKind.Completed, ExitCode: -1, IsError: true),
+                        ct);
+                }
+            }
         }
+
+        private static async Task WriteEventAsync(
+            HttpResponse response,
+            AgentRunnerEvent agentEvent,
+            CancellationToken ct)
+        {
+            var eventName = agentEvent.Kind.ToWireName();
+            var payload = JsonSerializer.Serialize(agentEvent, SseJsonOptions);
+            await response.WriteAsync($"event: {eventName}\ndata: {payload}\n\n", ct);
+            await response.Body.FlushAsync(ct);
+        }
+    }
+
+    private sealed class LowercaseEventKindConverter : JsonConverter<AgentRunnerEventKind>
+    {
+        public override AgentRunnerEventKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("AgentRunnerEventKind is write-only on the SSE stream.");
+
+        public override void Write(Utf8JsonWriter writer, AgentRunnerEventKind value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToWireName());
     }
 }
 

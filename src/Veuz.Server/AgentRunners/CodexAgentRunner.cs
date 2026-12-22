@@ -33,88 +33,46 @@ internal sealed class CodexAgentRunner(ICliProcessRunner processRunner) : IAgent
             EnvironmentVariables: new Dictionary<string, string?>(),
             StandardInput: RuntimeInjection.ComposePromptWithSkills(request.Prompt, request.Skills));
 
-        await using var process = processRunner.Start(invocation);
-        var sawError = false;
-
-        await foreach (var line in process.ReadStandardOutputLinesAsync(ct))
+        await foreach (var agentEvent in AgentRunnerStreamLoop.RunAsync(processRunner, invocation, MapEvent, ct))
         {
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            var mapped = MapEvent(line);
-            if (mapped is null)
-            {
-                continue;
-            }
-
-            if (mapped.IsError)
-            {
-                sawError = true;
-            }
-
-            // Defer final `completed` until we know the process exit code and stderr.
-            if (mapped.Kind == "completed")
-            {
-                continue;
-            }
-
-            yield return mapped;
+            yield return agentEvent;
         }
-
-        var stderr = await process.ReadStandardErrorAsync(ct);
-        var exitCode = await process.WaitForExitAsync(ct);
-        if (exitCode != 0 && !sawError)
-        {
-            var message = string.IsNullOrWhiteSpace(stderr)
-                ? $"codex exited with code {exitCode}."
-                : stderr.Trim();
-            yield return new AgentRunnerEvent("error", Text: message, ExitCode: exitCode, IsError: true);
-            sawError = true;
-        }
-
-        yield return new AgentRunnerEvent("completed", ExitCode: exitCode, IsError: sawError || exitCode != 0);
     }
 
     private static AgentRunnerEvent? MapEvent(string jsonLine)
     {
-        JsonDocument doc;
-        try
+        using var doc = AgentRunnerStreamLoop.TryParseJson(jsonLine);
+        if (doc is null)
         {
-            doc = JsonDocument.Parse(jsonLine);
-        }
-        catch (JsonException)
-        {
-            return new AgentRunnerEvent("status", Text: jsonLine, RawPayload: jsonLine);
+            return new AgentRunnerEvent(AgentRunnerEventKind.Status, Text: jsonLine, RawPayload: jsonLine);
         }
 
-        using (doc)
+        var root = doc.RootElement;
+        var type = AgentRunnerStreamLoop.TryGetString(root, "type");
+        if (type is null)
         {
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("type", out var typeElement) || typeElement.ValueKind != JsonValueKind.String)
-            {
-                return null;
-            }
-
-            var type = typeElement.GetString();
-            return type switch
-            {
-                "thread.started" => new AgentRunnerEvent(
-                    "status",
-                    Text: root.TryGetProperty("thread_id", out var tid) ? $"Session started ({tid.GetString()})" : "Session started",
-                    RawPayload: jsonLine),
-                "turn.started" => new AgentRunnerEvent("status", Text: "Turn started", RawPayload: jsonLine),
-                "turn.completed" => new AgentRunnerEvent("completed", RawPayload: jsonLine),
-                "turn.failed" or "error" => new AgentRunnerEvent(
-                    "error",
-                    Text: ExtractErrorMessage(root),
-                    RawPayload: jsonLine,
-                    IsError: true),
-                "item.started" or "item.updated" or "item.completed" => MapItemEvent(root, jsonLine),
-                _ => new AgentRunnerEvent("status", Text: type, RawPayload: jsonLine),
-            };
+            return null;
         }
+
+        return type switch
+        {
+            "thread.started" => new AgentRunnerEvent(
+                AgentRunnerEventKind.Status,
+                Text: AgentRunnerStreamLoop.TryGetString(root, "thread_id") is { } threadId
+                    ? $"Runner started ({threadId})"
+                    : "Runner started",
+                RawPayload: jsonLine),
+            "turn.started" => new AgentRunnerEvent(AgentRunnerEventKind.Status, Text: "Turn started", RawPayload: jsonLine),
+            "turn.completed" => new AgentRunnerEvent(AgentRunnerEventKind.Completed, RawPayload: jsonLine),
+            "turn.failed" or "error" => new AgentRunnerEvent(
+                AgentRunnerEventKind.Error,
+                Text: AgentRunnerStreamLoop.ExtractErrorMessage(root),
+                RawPayload: jsonLine,
+                IsError: true),
+            "item.completed" => MapItemEvent(root, jsonLine),
+            "item.started" or "item.updated" => null,
+            _ => new AgentRunnerEvent(AgentRunnerEventKind.Status, Text: type, RawPayload: jsonLine),
+        };
     }
 
     private static AgentRunnerEvent? MapItemEvent(JsonElement root, string rawPayload)
@@ -124,78 +82,43 @@ internal sealed class CodexAgentRunner(ICliProcessRunner processRunner) : IAgent
             return null;
         }
 
-        var itemType = item.TryGetProperty("type", out var t) ? t.GetString() : null;
-        var text = item.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String
-            ? txt.GetString()
-            : null;
+        var itemType = AgentRunnerStreamLoop.TryGetString(item, "type");
+        var text = AgentRunnerStreamLoop.TryGetString(item, "text");
 
         return itemType switch
         {
-            "agent_message" => new AgentRunnerEvent("text", Text: text, RawPayload: rawPayload),
-            "reasoning" => new AgentRunnerEvent("thinking", Text: text, RawPayload: rawPayload),
+            "agent_message" => new AgentRunnerEvent(AgentRunnerEventKind.Text, Text: text, RawPayload: rawPayload),
+            "reasoning" => new AgentRunnerEvent(AgentRunnerEventKind.Thinking, Text: text, RawPayload: rawPayload),
             "command_execution" or "mcp_tool_call" or "web_search" => new AgentRunnerEvent(
-                "tool_call",
-                Text: item.TryGetProperty("command", out var cmd) && cmd.ValueKind == JsonValueKind.String
-                    ? cmd.GetString()
-                    : text,
+                AgentRunnerEventKind.ToolCall,
+                Text: AgentRunnerStreamLoop.TryGetString(item, "command") ?? text,
                 ToolName: itemType,
                 RawPayload: rawPayload),
             "file_change" => new AgentRunnerEvent(
-                "file_change",
+                AgentRunnerEventKind.FileChange,
                 ChangedFiles: ExtractChangedFiles(item),
                 RawPayload: rawPayload),
-            _ => new AgentRunnerEvent("tool_call", ToolName: itemType, Text: text, RawPayload: rawPayload),
+            _ => new AgentRunnerEvent(AgentRunnerEventKind.ToolCall, ToolName: itemType, Text: text, RawPayload: rawPayload),
         };
     }
 
     private static IReadOnlyList<string> ExtractChangedFiles(JsonElement item)
     {
-        if (!item.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
+        if (!item.TryGetProperty("changes", out var changes) || changes.ValueKind != JsonValueKind.Array)
         {
             return [];
         }
 
         var result = new List<string>();
-        foreach (var entry in files.EnumerateArray())
+        foreach (var entry in changes.EnumerateArray())
         {
-            if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { } path)
+            if (entry.ValueKind == JsonValueKind.Object
+                && AgentRunnerStreamLoop.TryGetString(entry, "path") is { } path)
             {
                 result.Add(path);
-            }
-            else if (entry.ValueKind == JsonValueKind.Object
-                     && entry.TryGetProperty("path", out var pathEl)
-                     && pathEl.ValueKind == JsonValueKind.String
-                     && pathEl.GetString() is { } objectPath)
-            {
-                result.Add(objectPath);
             }
         }
 
         return result;
-    }
-
-    private static string ExtractErrorMessage(JsonElement root)
-    {
-        if (root.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
-        {
-            return msg.GetString() ?? "Agent Runner reported an error.";
-        }
-
-        if (root.TryGetProperty("error", out var err))
-        {
-            if (err.ValueKind == JsonValueKind.String)
-            {
-                return err.GetString() ?? "Agent Runner reported an error.";
-            }
-
-            if (err.ValueKind == JsonValueKind.Object
-                && err.TryGetProperty("message", out var nested)
-                && nested.ValueKind == JsonValueKind.String)
-            {
-                return nested.GetString() ?? "Agent Runner reported an error.";
-            }
-        }
-
-        return "Agent Runner reported an error.";
     }
 }

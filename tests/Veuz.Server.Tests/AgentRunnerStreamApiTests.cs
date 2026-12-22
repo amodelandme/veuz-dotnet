@@ -70,8 +70,10 @@ public sealed class AgentRunnerStreamApiTests : IDisposable
         [
             """{"type":"thread.started","thread_id":"thr-1"}""",
             """{"type":"item.completed","item":{"id":"i1","type":"reasoning","text":"Checking solution layout"}}""",
+            """{"type":"item.started","item":{"id":"i2","type":"command_execution","command":"dotnet test"}}""",
             """{"type":"item.completed","item":{"id":"i2","type":"command_execution","command":"dotnet test","exit_code":0}}""",
-            """{"type":"item.completed","item":{"id":"i3","type":"file_change","files":["src/App.cs"]}}""",
+            """{"type":"item.completed","item":{"id":"i3","type":"file_change","changes":[{"path":"src/App.cs","kind":"update"}]}}""",
+            """{"type":"item.started","item":{"id":"i4","type":"agent_message","text":"All tests pass."}}""",
             """{"type":"item.completed","item":{"id":"i4","type":"agent_message","text":"All tests pass."}}""",
             """{"type":"turn.completed"}""",
         ]);
@@ -106,23 +108,30 @@ public sealed class AgentRunnerStreamApiTests : IDisposable
 
         Assert.Contains(events, e => e.EventName == "status" && e.Data.GetProperty("text").GetString()!.Contains("thr-1"));
         Assert.Contains(events, e => e.EventName == "thinking" && e.Data.GetProperty("text").GetString() == "Checking solution layout");
-        Assert.Contains(events, e => e.EventName == "tool_call" && e.Data.GetProperty("toolName").GetString() == "command_execution");
+        Assert.Single(events, e => e.EventName == "tool_call" && e.Data.GetProperty("toolName").GetString() == "command_execution");
         Assert.Contains(events, e => e.EventName == "file_change" && e.Data.GetProperty("changedFiles")[0].GetString() == "src/App.cs");
-        Assert.Contains(events, e => e.EventName == "text" && e.Data.GetProperty("text").GetString() == "All tests pass.");
+        var textEvent = Assert.Single(events, e => e.EventName == "text");
+        Assert.Equal("All tests pass.", textEvent.Data.GetProperty("text").GetString());
         Assert.Equal("completed", events[^1].EventName);
         Assert.Equal(0, events[^1].Data.GetProperty("exitCode").GetInt32());
 
         var invocation = Assert.Single(fakeCli.Invocations);
         Assert.Equal("codex", invocation.Executable);
         Assert.Equal(_repo.RootPath, invocation.WorkingDirectory);
-        Assert.Contains("exec", invocation.Arguments);
-        Assert.Contains("--json", invocation.Arguments);
-        Assert.Contains("--ephemeral", invocation.Arguments);
-        Assert.Contains("--model", invocation.Arguments);
-        Assert.Contains("o3", invocation.Arguments);
-        Assert.Contains(invocation.Arguments, a => a.StartsWith("mcp_servers.roslyn.command=", StringComparison.Ordinal));
-        Assert.Contains(invocation.Arguments, a => a.StartsWith("mcp_servers.roslyn.args=", StringComparison.Ordinal));
-        Assert.Equal("-", invocation.Arguments[^1]);
+        Assert.Equal(
+            [
+                "exec",
+                "--json",
+                "--ephemeral",
+                "--model",
+                "o3",
+                "-c",
+                "mcp_servers.roslyn.command=\"veuz-dotnet\"",
+                "-c",
+                "mcp_servers.roslyn.args=[\"--mcp\"]",
+                "-",
+            ],
+            invocation.Arguments);
         Assert.Contains("Follow red-green-refactor strictly.", invocation.StandardInput);
         Assert.Contains("Run tests and report", invocation.StandardInput);
         Assert.True(fakeCli.WasDisposed);
@@ -345,6 +354,121 @@ public sealed class AgentRunnerStreamApiTests : IDisposable
         Assert.NotNull(observedSettingsPath);
         Assert.False(File.Exists(observedSettingsPath));
         AssertTargetRepoIsClean();
+    }
+
+    [Fact]
+    public async Task Canceling_a_Codex_SSE_stream_cancels_and_disposes_the_CLI_process()
+    {
+        var firstEventWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fakeCli = new FakeCliProcessRunner(lineStreamFactory: CreateHangingStream);
+
+        async IAsyncEnumerable<string> CreateHangingStream([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            yield return """{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"working..."}}""";
+            firstEventWritten.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
+
+        await using var factory = new VeuzServerFactory(
+            _repo.RootPath,
+            configureServices: services =>
+            {
+                services.RemoveAll<ICliProcessRunner>();
+                services.AddSingleton<ICliProcessRunner>(fakeCli);
+            });
+        using var client = factory.CreateClient();
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/agent/runs/stream")
+        {
+            Content = JsonContent.Create(new { runner = "codex", prompt = "Long task" }),
+        };
+
+        using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token))
+        {
+            await firstEventWritten.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+            using var reader = new StreamReader(stream);
+            Assert.Equal("event: text", await reader.ReadLineAsync(cts.Token));
+            await cts.CancelAsync();
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!fakeCli.WasDisposed && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(fakeCli.WasCanceled);
+        Assert.True(fakeCli.WasDisposed);
+        AssertTargetRepoIsClean();
+    }
+
+    [Fact]
+    public async Task Gemini_structured_error_result_object_surfaces_its_message_and_stderr_on_non_zero_exit()
+    {
+        var fakeCli = new FakeCliProcessRunner(
+            stdoutLines:
+            [
+                """{"type":"result","status":"error","error":{"type":"AuthError","message":"Token revoked"}}""",
+            ],
+            stderr: "CLI exited unexpectedly",
+            exitCode: 2);
+
+        await using var factory = new VeuzServerFactory(
+            _repo.RootPath,
+            configureServices: services =>
+            {
+                services.RemoveAll<ICliProcessRunner>();
+                services.AddSingleton<ICliProcessRunner>(fakeCli);
+            });
+        using var client = factory.CreateClient();
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/agent/runs/stream",
+            new { runner = "gemini", prompt = "Check" },
+            TestContext.Current.CancellationToken);
+
+        var events = await SseEventReader.ReadAllAsync(response, TestContext.Current.CancellationToken);
+        Assert.Contains(events, e => e.EventName == "error" && e.Data.GetProperty("text").GetString() == "Token revoked");
+        Assert.Contains(events, e => e.EventName == "error" && e.Data.GetProperty("text").GetString() == "CLI exited unexpectedly");
+        Assert.Equal(2, events[^1].Data.GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
+    public async Task Invalid_MCP_server_name_with_trailing_newline_fails_before_SSE_stream_starts()
+    {
+        await using var factory = new VeuzServerFactory(
+            _repo.RootPath,
+            extraSettings: new Dictionary<string, string?>
+            {
+                ["Veuz:McpServers:0:Name"] = "roslyn\n",
+                ["Veuz:McpServers:0:Command"] = "veuz-dotnet",
+            });
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/agent/runs/stream",
+            new { runner = "codex", prompt = "Hello" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Starting_a_turn_with_a_flag_like_model_returns_BadRequest()
+    {
+        await using var factory = new VeuzServerFactory(_repo.RootPath);
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/agent/runs/stream",
+            new { runner = "codex", prompt = "Hello", model = "--danger-full-access" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
     private string CreateTempSkill(string skillId, string body)

@@ -43,119 +43,74 @@ internal sealed class GeminiAgentRunner(ICliProcessRunner processRunner) : IAgen
             EnvironmentVariables: env,
             StandardInput: RuntimeInjection.FormatSkillsBlock(request.Skills));
 
-        await using var process = processRunner.Start(invocation);
-        var sawError = false;
-
-        await foreach (var line in process.ReadStandardOutputLinesAsync(ct))
+        await foreach (var agentEvent in AgentRunnerStreamLoop.RunAsync(processRunner, invocation, MapEvent, ct))
         {
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            var mapped = MapEvent(line);
-            if (mapped is null)
-            {
-                continue;
-            }
-
-            if (mapped.IsError)
-            {
-                sawError = true;
-            }
-
-            // Defer final `completed` until we know the process exit code and stderr.
-            if (mapped.Kind == "completed")
-            {
-                continue;
-            }
-
-            yield return mapped;
+            yield return agentEvent;
         }
-
-        var stderr = await process.ReadStandardErrorAsync(ct);
-        var exitCode = await process.WaitForExitAsync(ct);
-        if (exitCode != 0 && !sawError)
-        {
-            var message = string.IsNullOrWhiteSpace(stderr)
-                ? $"gemini exited with code {exitCode}."
-                : stderr.Trim();
-            yield return new AgentRunnerEvent("error", Text: message, ExitCode: exitCode, IsError: true);
-            sawError = true;
-        }
-
-        yield return new AgentRunnerEvent("completed", ExitCode: exitCode, IsError: sawError || exitCode != 0);
     }
 
     private static AgentRunnerEvent? MapEvent(string jsonLine)
     {
-        JsonDocument doc;
-        try
+        using var doc = AgentRunnerStreamLoop.TryParseJson(jsonLine);
+        if (doc is null)
         {
-            doc = JsonDocument.Parse(jsonLine);
-        }
-        catch (JsonException)
-        {
-            return new AgentRunnerEvent("status", Text: jsonLine, RawPayload: jsonLine);
+            return new AgentRunnerEvent(AgentRunnerEventKind.Status, Text: jsonLine, RawPayload: jsonLine);
         }
 
-        using (doc)
+        var root = doc.RootElement;
+        var type = AgentRunnerStreamLoop.TryGetString(root, "type");
+        if (type is null)
         {
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("type", out var typeElement) || typeElement.ValueKind != JsonValueKind.String)
-            {
-                return null;
-            }
-
-            var type = typeElement.GetString();
-            return type switch
-            {
-                "init" => new AgentRunnerEvent(
-                    "status",
-                    Text: root.TryGetProperty("session_id", out var sid) ? $"Session started ({sid.GetString()})" : "Session started",
-                    RawPayload: jsonLine),
-                "message" => MapMessageEvent(root, jsonLine),
-                "tool_use" or "tool_result" => new AgentRunnerEvent(
-                    "tool_call",
-                    Text: TryGetString(root, "output"),
-                    ToolName: TryGetString(root, "tool_name") ?? type,
-                    RawPayload: jsonLine),
-                "error" => new AgentRunnerEvent(
-                    "error",
-                    Text: TryGetString(root, "message") ?? "Agent Runner reported an error.",
-                    RawPayload: jsonLine,
-                    IsError: true),
-                "result" => MapResultEvent(root, jsonLine),
-                _ => new AgentRunnerEvent("status", Text: type, RawPayload: jsonLine),
-            };
+            return null;
         }
+
+        return type switch
+        {
+            "init" => new AgentRunnerEvent(
+                AgentRunnerEventKind.Status,
+                Text: AgentRunnerStreamLoop.TryGetString(root, "session_id") is { } sessionId
+                    ? $"Runner started ({sessionId})"
+                    : "Runner started",
+                RawPayload: jsonLine),
+            "message" => MapMessageEvent(root, jsonLine),
+            "tool_use" or "tool_result" => new AgentRunnerEvent(
+                AgentRunnerEventKind.ToolCall,
+                Text: AgentRunnerStreamLoop.TryGetString(root, "output"),
+                ToolName: AgentRunnerStreamLoop.TryGetString(root, "tool_name") ?? type,
+                RawPayload: jsonLine),
+            "error" => new AgentRunnerEvent(
+                AgentRunnerEventKind.Error,
+                Text: AgentRunnerStreamLoop.ExtractErrorMessage(root),
+                RawPayload: jsonLine,
+                IsError: true),
+            "result" => MapResultEvent(root, jsonLine),
+            _ => new AgentRunnerEvent(AgentRunnerEventKind.Status, Text: type, RawPayload: jsonLine),
+        };
     }
 
     private static AgentRunnerEvent? MapMessageEvent(JsonElement root, string rawPayload)
     {
-        var role = TryGetString(root, "role");
+        var role = AgentRunnerStreamLoop.TryGetString(root, "role");
         if (string.Equals(role, "user", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        var content = TryGetString(root, "content");
+        var content = AgentRunnerStreamLoop.TryGetString(root, "content");
         return string.IsNullOrEmpty(content)
             ? null
-            : new AgentRunnerEvent("text", Text: content, RawPayload: rawPayload);
+            : new AgentRunnerEvent(AgentRunnerEventKind.Text, Text: content, RawPayload: rawPayload);
     }
 
     private static AgentRunnerEvent MapResultEvent(JsonElement root, string rawPayload)
     {
-        var status = TryGetString(root, "status");
-        var isError = string.Equals(status, "error", StringComparison.OrdinalIgnoreCase);
-        return isError
-            ? new AgentRunnerEvent("error", Text: TryGetString(root, "error") ?? "Turn failed.", RawPayload: rawPayload, IsError: true)
-            : new AgentRunnerEvent("completed", RawPayload: rawPayload);
+        var status = AgentRunnerStreamLoop.TryGetString(root, "status");
+        return string.Equals(status, "error", StringComparison.OrdinalIgnoreCase)
+            ? new AgentRunnerEvent(
+                AgentRunnerEventKind.Error,
+                Text: AgentRunnerStreamLoop.ExtractErrorMessage(root, fallback: "Turn failed."),
+                RawPayload: rawPayload,
+                IsError: true)
+            : new AgentRunnerEvent(AgentRunnerEventKind.Completed, RawPayload: rawPayload);
     }
-
-    private static string? TryGetString(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString()
-            : null;
 }

@@ -37,11 +37,38 @@ public static class AgentRunnerIds
     };
 }
 
+/// <summary>Structured SSE event kinds emitted by an <see cref="IAgentRunner"/>.</summary>
+public enum AgentRunnerEventKind
+{
+    Status,
+    Text,
+    Thinking,
+    ToolCall,
+    FileChange,
+    Error,
+    Completed,
+}
+
+public static class AgentRunnerEventKinds
+{
+    public static string ToWireName(this AgentRunnerEventKind kind) => kind switch
+    {
+        AgentRunnerEventKind.Status => "status",
+        AgentRunnerEventKind.Text => "text",
+        AgentRunnerEventKind.Thinking => "thinking",
+        AgentRunnerEventKind.ToolCall => "tool_call",
+        AgentRunnerEventKind.FileChange => "file_change",
+        AgentRunnerEventKind.Error => "error",
+        AgentRunnerEventKind.Completed => "completed",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported Agent Runner event kind."),
+    };
+}
+
 /// <summary>
 /// A structured event streamed from an <see cref="IAgentRunner"/> over SSE to the browser.
 /// </summary>
 public sealed record AgentRunnerEvent(
-    string Kind,
+    AgentRunnerEventKind Kind,
     string? Text = null,
     string? ToolName = null,
     string? RawPayload = null,
@@ -56,15 +83,14 @@ public sealed record AgentRunnerEvent(
 public sealed record BundledSkill(string Id, string Instructions);
 
 /// <summary>
-/// Server-configured MCP server definition injected into the active Agent Runner at runtime
+/// Server-configured stdio MCP server definition injected into the active Agent Runner at runtime
 /// (ADR-0005, ADR-0007).
 /// </summary>
 public sealed record McpServerConfig
 {
     public string Name { get; init; } = string.Empty;
-    public string? Command { get; init; }
+    public string Command { get; init; } = string.Empty;
     public IReadOnlyList<string> Args { get; init; } = [];
-    public string? Url { get; init; }
     public IReadOnlyDictionary<string, string> Env { get; init; } = new Dictionary<string, string>();
 }
 
