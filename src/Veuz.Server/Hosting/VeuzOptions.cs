@@ -1,3 +1,5 @@
+using Veuz.Server.AgentRunners;
+
 namespace Veuz.Server.Hosting;
 
 /// <summary>Settings bound from the <c>Veuz</c> configuration section (CLI args map onto these).</summary>
@@ -19,4 +21,15 @@ public sealed class VeuzOptions
     /// (see ADR-0004). Defaults to <c>~/.local/share/veuz-dotnet</c> on Linux.
     /// </summary>
     public string? DataDirectory { get; set; }
+
+    /// <summary>
+    /// Directory containing bundled <c>veuz-dotnet</c> Skills (each under <c>&lt;id&gt;/SKILL.md</c>).
+    /// Never points into a Target Repo (ADR-0005). Defaults to <c>AppContext.BaseDirectory/skills</c>.
+    /// </summary>
+    public string? SkillsDirectory { get; set; }
+
+    /// <summary>
+    /// Server-owned MCP server definitions injected into Agent Runners at runtime (ADR-0005).
+    /// </summary>
+    public List<McpServerConfig> McpServers { get; set; } = [];
 }

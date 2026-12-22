@@ -49,6 +49,8 @@ public sealed class TempGitRepo : IDisposable
         return fullPath;
     }
 
+    public string GetStatusPorcelain() => RunGitOutput(RootPath, "status", "--porcelain");
+
     public void Dispose()
     {
         try
@@ -61,7 +63,10 @@ public sealed class TempGitRepo : IDisposable
         }
     }
 
-    private static void RunGit(string workingDirectory, params string[] arguments)
+    private static void RunGit(string workingDirectory, params string[] arguments) =>
+        _ = RunGitOutput(workingDirectory, arguments);
+
+    private static string RunGitOutput(string workingDirectory, params string[] arguments)
     {
         var startInfo = new ProcessStartInfo("git")
         {
@@ -77,11 +82,14 @@ public sealed class TempGitRepo : IDisposable
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start git.");
+        var stdout = process.StandardOutput.ReadToEnd();
         var stderr = process.StandardError.ReadToEnd();
         process.WaitForExit();
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {stderr}");
         }
+
+        return stdout;
     }
 }

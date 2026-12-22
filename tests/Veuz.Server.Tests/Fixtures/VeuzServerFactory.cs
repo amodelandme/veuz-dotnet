@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Veuz.Server.Tests.Fixtures;
 
@@ -10,10 +12,13 @@ namespace Veuz.Server.Tests.Fixtures;
 /// </summary>
 public sealed class VeuzServerFactory(
     string targetPath,
-    IReadOnlyDictionary<string, string?>? extraSettings = null) : WebApplicationFactory<Program>
+    IReadOnlyDictionary<string, string?>? extraSettings = null,
+    Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
 {
     private readonly string _defaultDataDirectory =
         Path.Combine(Path.GetTempPath(), "veuz-tests-data", Guid.NewGuid().ToString("N"));
+
+    public string DataDirectory => _defaultDataDirectory;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -23,6 +28,11 @@ public sealed class VeuzServerFactory(
         foreach (var (key, value) in extraSettings ?? new Dictionary<string, string?>())
         {
             builder.UseSetting(key, value);
+        }
+
+        if (configureServices is not null)
+        {
+            builder.ConfigureTestServices(configureServices);
         }
     }
 
