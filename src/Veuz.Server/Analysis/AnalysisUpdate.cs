@@ -14,12 +14,12 @@ internal enum AnalysisStatus { Loading, Ready, NotApplicable, Error }
 internal enum FindingSeverity { Error, Warning }
 
 [JsonConverter(typeof(WireEnum<FindingCategory>))]
-internal enum FindingCategory { Compiler, Analyzer, Unused }
+internal enum FindingCategory { Compiler, Analyzer, Unused, Architecture }
 
-internal sealed record AnalysisUpdate(AnalysisStatus Status, IReadOnlyList<Finding> Findings);
+internal sealed record AnalysisUpdate(AnalysisStatus Status, IReadOnlyList<Finding> Findings, IReadOnlyList<BoundaryRule>? Rules = null);
 
 internal sealed record Finding(
-    string Code, FindingSeverity Severity, FindingCategory Category, string Message, string SourceLocation)
+    string Code, FindingSeverity Severity, FindingCategory Category, string Message, string SourceLocation, bool Changed = true)
 {
     // Keep the chip ID bounded and single-line even for multiline analyzer messages.
     public string Id => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(

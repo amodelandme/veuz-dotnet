@@ -80,6 +80,26 @@ public sealed class GitClient
         return result.Success ? result.StdOut : throw new IOException(result.StdErr);
     }
 
+    internal async Task<string> BranchAsync(TargetRepo repo, CancellationToken ct) =>
+        (await ReviewOutputAsync(repo, ["branch", "--show-current"], ct)).Trim();
+
+    internal async Task<string?> ReviewBaseAsync(TargetRepo repo, string? branch, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(branch)) return null;
+        foreach (var reference in new[] { $"refs/remotes/origin/{branch}", $"refs/heads/{branch}" })
+        {
+            var result = await RunAsync(["show-ref", "--verify", "--hash", reference], repo.RootPath, ct);
+            if (result.Success) return result.StdOut.Trim();
+        }
+        return null;
+    }
+
+    internal async Task<string> ReviewOutputAsync(TargetRepo repo, string[] args, CancellationToken ct)
+    {
+        var result = await RunAsync(args, repo.RootPath, ct);
+        return result.Success ? result.StdOut : throw new IOException(result.StdErr);
+    }
+
     private static async Task<string[]> ReadPathsAsync(string root, string[] args, CancellationToken ct)
     {
         var result = await RunAsync(args, root, ct);

@@ -130,7 +130,10 @@ internal static class GitHubBoardBuilder
             Repository: repoName,
             LeadIssue: leadSummary,
             LeadCandidates: EnsureLeadInCandidates(leadCandidates, leadSummary),
-            Columns: new GitHubKanbanColumns(ready, blocked, inProgress, done));
+            Columns: new GitHubKanbanColumns(ready, blocked, inProgress, done))
+        {
+            Issues = [(leadIssue.Number, leadIssue.Body), .. parsedSubIssues.Select(s => (s.Number, s.Body))],
+        };
     }
 
     private static GitHubAcceptanceCriteriaSummary Summarize(IReadOnlyList<TicketCriterion> items) =>

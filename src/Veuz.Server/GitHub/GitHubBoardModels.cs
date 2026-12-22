@@ -103,7 +103,11 @@ public sealed record GitHubBoardResponse(
     GitHubLeadIssueSummary? LeadIssue,
     IReadOnlyList<GitHubLeadCandidate> LeadCandidates,
     GitHubKanbanColumns Columns,
-    IReadOnlyList<GitWorktree>? Worktrees = null);
+    IReadOnlyList<GitWorktree>? Worktrees = null)
+{
+    internal string? DefaultBranch { get; init; }
+    internal IReadOnlyList<(int Number, string Body)> Issues { get; init; } = [];
+}
 
 /// <summary>Structured failure classification when invoking <c>gh</c> against a Target Repo.</summary>
 public enum GitHubCliErrorKind
