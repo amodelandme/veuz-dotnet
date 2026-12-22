@@ -332,3 +332,61 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
     expect(await screen.findByText(/No Lead Issue with sub-issues found/i)).toBeInTheDocument();
   });
 });
+
+it('filters Triage independently of a lead, renders safe Markdown and attaches issue context', async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  const issue = {
+    number: 42, title: 'Crash', labels: ['needs-info'],
+    body: '**Steps** [bad](javascript:alert) <img src=x onerror=alert(1)>',
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/github/board') return jsonResponse(makeBoard({ leadIssue: null }));
+    return jsonResponse({
+      repository: 'acme/app',
+      issues: url === '/api/github/triage?label=needs-info' ? [issue] : [],
+    });
+  }));
+  render(<SpecTicketsStage repoKey="app" selectedContext={null} onSelectContext={select} />);
+  await user.click(screen.getByRole('button', { name: 'Triage' }));
+  await screen.findByText(/No open issues/);
+  const filter = screen.getByLabelText('Filter by label');
+  expect(within(filter).getAllByRole('option').map(option => option.textContent)).toEqual([
+    'All open issues', 'needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'wontfix',
+  ]);
+  await user.selectOptions(filter, 'needs-info');
+  await user.click(await screen.findByRole('button', { name: /#42.*Crash/ }));
+  expect(screen.getByText('Steps').tagName).toBe('STRONG');
+  expect(screen.queryByRole('link', { name: 'bad' })).toBeNull();
+  expect(document.querySelector('img[onerror]')).toBeNull();
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'ticket', id: '42', label: '#42: Crash', sourceLocation: 'acme/app#42',
+  }));
+  await user.click(screen.getByRole('button', { name: 'Kanban' }));
+  expect(await screen.findByText(/No Lead Issue/)).toBeInTheDocument();
+});
+
+it('applies a canonical label and reloads the current triage filter', async () => {
+  const user = userEvent.setup();
+  const issue = { number: 7, title: 'Broken login', body: '', labels: ['needs-triage'] };
+  let changed = false;
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/api/github/board') return jsonResponse(makeBoard());
+    if (url === '/api/github/triage/7' && options?.method === 'PUT') {
+      changed = true;
+      return new Response(null, { status: 204 });
+    }
+    return jsonResponse({ repository: 'acme/app', issues: changed ? [] : [issue] });
+  });
+  vi.stubGlobal('fetch', request);
+  render(<SpecTicketsStage repoKey="app" selectedContext={null} onSelectContext={vi.fn()} />);
+  await user.click(screen.getByRole('button', { name: 'Triage' }));
+  await user.click(await screen.findByRole('button', { name: /Broken login/ }));
+  await user.selectOptions(screen.getByLabelText('Triage label'), 'ready-for-human');
+  await user.click(screen.getByRole('button', { name: 'Apply label' }));
+  expect(await screen.findByText(/No open issues/)).toBeInTheDocument();
+  expect(request).toHaveBeenCalledWith('/api/github/triage/7', expect.objectContaining({
+    method: 'PUT', body: JSON.stringify({ repository: 'acme/app', label: 'ready-for-human' }),
+  }));
+  expect(request).toHaveBeenLastCalledWith('/api/github/triage?label=needs-triage', expect.anything());
+});

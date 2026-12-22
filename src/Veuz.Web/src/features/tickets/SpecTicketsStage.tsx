@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { AgentContextReference } from '../session';
+import { TriageView } from './TriageView';
 import { KanbanBoard } from './KanbanBoard';
 import { LeadIssueBanner } from './LeadIssueBanner';
 import {
@@ -25,6 +26,7 @@ export function SpecTicketsStage({
   selectedContext,
   onSelectContext,
 }: SpecTicketsStageProps) {
+  const [triage, setTriage] = useState(false);
   const leadSelectId = useId();
   const [selectedLeadNumber, setSelectedLeadNumber] = useState<number | null>(null);
   const [refreshCounter, setRefreshCounter] = useState(0);
@@ -33,6 +35,7 @@ export function SpecTicketsStage({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (triage) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -55,7 +58,7 @@ export function SpecTicketsStage({
     return () => {
       controller.abort();
     };
-  }, [repoKey, selectedLeadNumber, refreshCounter]);
+  }, [repoKey, selectedLeadNumber, refreshCounter, triage]);
 
   const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
 
@@ -73,8 +76,29 @@ export function SpecTicketsStage({
   const activeLeadNumber = board?.leadIssue?.number ?? selectedLeadNumber;
   const leadCandidates = board?.leadCandidates ?? [];
 
+  const views = (
+    <div className="stage2-toolbar__actions" role="group" aria-label="Issue view">
+      <button className="button button--compact" aria-pressed={!triage} onClick={() => setTriage(false)}>
+        Kanban
+      </button>
+      <button className="button button--compact" aria-pressed={triage} onClick={() => setTriage(true)}>
+        Triage
+      </button>
+    </div>
+  );
+
+  if (triage) {
+    return (
+      <div className="stage2-shell">
+        {views}
+        <TriageView selectedTicketId={selectedTicketId} onSelectContext={onSelectContext} />
+      </div>
+    );
+  }
+
   return (
     <div className="stage2-shell">
+      {views}
       <div className="stage2-toolbar">
         <div className="stage2-toolbar__meta">
           {board?.repository ? (

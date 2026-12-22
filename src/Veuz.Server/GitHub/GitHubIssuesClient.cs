@@ -9,14 +9,16 @@ namespace Veuz.Server.GitHub;
 /// <summary>Live GitHub Issues adapter for Stage 2's Lead Issue banner and 4-column Kanban board.</summary>
 public interface IGitHubIssuesClient
 {
+    Task<GitHubCliError?> SetTriageAsync(TargetRepo repo, int number, TriageUpdate update, CancellationToken ct);
     Task<GitHubBoardResult> GetBoardAsync(TargetRepo repo, int? leadIssueNumber, CancellationToken ct);
+    Task<(TriagePage? Page, GitHubCliError? Error)> GetTriageAsync(TargetRepo repo, string? label, string? cursor, CancellationToken ct);
 }
 
 /// <summary>
 /// Queries GitHub Issues, sub-issues, and native blocking dependencies via the <c>gh</c> CLI
 /// executed through <see cref="ICliProcessRunner"/> (structured <c>ArgumentList</c>, never shell interpolation).
 /// </summary>
-internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGitHubIssuesClient
+internal sealed partial class GitHubIssuesClient(ICliProcessRunner processRunner) : IGitHubIssuesClient
 {
     private const int MaxDiscoveryPages = 5;
     private const int MaxSubIssuePages = 10;
@@ -233,6 +235,45 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
         arguments.Add("-f");
         arguments.Add($"query={query}");
 
+        var (stdout, error) = await RunGhAsync(repo, arguments, ct);
+        if (error is not null)
+        {
+            return (null, error);
+        }
+
+        if (string.IsNullOrWhiteSpace(stdout))
+        {
+            return (null, new GitHubCliError(
+                GitHubCliErrorKind.CommandFailed,
+                "GitHub CLI returned an empty response.",
+                "Expected JSON output from 'gh api graphql' but stdout was empty."));
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(stdout);
+        }
+        catch (JsonException ex)
+        {
+            return (null, new GitHubCliError(
+                GitHubCliErrorKind.CommandFailed,
+                "Failed to parse GitHub CLI JSON output.",
+                ex.Message));
+        }
+
+        if (TryExtractGraphQlError(document.RootElement, out var graphQlError))
+        {
+            document.Dispose();
+            return (null, graphQlError);
+        }
+
+        return (document, null);
+    }
+
+    private async Task<(string? Output, GitHubCliError? Error)> RunGhAsync(
+        TargetRepo repo, IReadOnlyList<string> arguments, CancellationToken ct)
+    {
         var invocation = new CliProcessInvocation(
             Executable: "gh",
             Arguments: arguments,
@@ -269,34 +310,7 @@ internal sealed class GitHubIssuesClient(ICliProcessRunner processRunner) : IGit
                 return (null, ClassifyCliFailure(stderr, stdout, exitCode));
             }
 
-            if (string.IsNullOrWhiteSpace(stdout))
-            {
-                return (null, new GitHubCliError(
-                    GitHubCliErrorKind.CommandFailed,
-                    "GitHub CLI returned an empty response.",
-                    "Expected JSON output from 'gh api graphql' but stdout was empty."));
-            }
-
-            JsonDocument document;
-            try
-            {
-                document = JsonDocument.Parse(stdout);
-            }
-            catch (JsonException ex)
-            {
-                return (null, new GitHubCliError(
-                    GitHubCliErrorKind.CommandFailed,
-                    "Failed to parse GitHub CLI JSON output.",
-                    ex.Message));
-            }
-
-            if (TryExtractGraphQlError(document.RootElement, out var graphQlError))
-            {
-                document.Dispose();
-                return (null, graphQlError);
-            }
-
-            return (document, null);
+            return (stdout, null);
         }
     }
 
