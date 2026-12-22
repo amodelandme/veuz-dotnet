@@ -48,6 +48,8 @@ internal static class VeuzServer
         });
         builder.Services.AddSingleton<GitClient>();
         builder.Services.AddSingleton<DocWatchService>();
+        builder.Services.AddSingleton<DocCommentStore>();
+        builder.Services.AddSingleton<DocEditQueueStore>();
         builder.Services.AddSingleton<ICliProcessRunner, ProcessCliRunner>();
         builder.Services.AddSingleton<IAgentRunner, CodexAgentRunner>();
         builder.Services.AddSingleton<IAgentRunner, GeminiAgentRunner>();
@@ -92,6 +94,7 @@ internal static class VeuzServer
         app.MapTargetRepoEndpoints();
         app.MapSessionEndpoints();
         app.MapDocEndpoints();
+        app.MapDocCommentEndpoints();
         app.MapAgentRunnerEndpoints();
 
         // Keep unknown API paths returning 404 instead of falling through to index.html.

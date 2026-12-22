@@ -3,8 +3,10 @@ import {
   fetchSession,
   streamAgentTurn,
   switchSessionRunner,
+  updateTranscriptEntryStatus,
   type AgentRunnerId,
   type SessionState,
+  type TranscriptToolCall,
 } from './sessionApi';
 
 export interface StreamingTurn {
@@ -13,7 +15,14 @@ export interface StreamingTurn {
   status: string | null;
   text: string;
   thinking: string;
+  toolCalls: TranscriptToolCall[];
+  changedFiles: string[];
   isError: boolean;
+}
+
+export interface SendPromptOptions {
+  skillIds?: string[];
+  includeQueuedChanges?: boolean;
 }
 
 const ONBOARDING_PROMPT =
@@ -24,6 +33,7 @@ export function useSession(repoKey: string | null) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [streamingTurn, setStreamingTurn] = useState<StreamingTurn | null>(null);
+  const [docRefreshToken, setDocRefreshToken] = useState(0);
   const activeRunRef = useRef<AbortController | null>(null);
 
   const reloadSession = useCallback(async (signal?: AbortSignal) => {
@@ -75,10 +85,21 @@ export function useSession(repoKey: string | null) {
     }
   }, []);
 
+  const updateTurnStatus = useCallback(async (entryId: string, status: 'active' | 'settled') => {
+    setError(null);
+    try {
+      const updated = await updateTranscriptEntryStatus(entryId, status);
+      setSession(updated);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const sendPrompt = useCallback(
-    async (prompt: string, skillIds?: string[]) => {
+    async (prompt: string, options?: SendPromptOptions) => {
       const trimmed = prompt.trim();
-      if (!trimmed || !session || activeRunRef.current) {
+      const includeQueuedChanges = options?.includeQueuedChanges ?? false;
+      if ((!trimmed && !includeQueuedChanges) || !session || activeRunRef.current) {
         return;
       }
 
@@ -94,8 +115,12 @@ export function useSession(repoKey: string | null) {
         status: 'Starting turn…',
         text: '',
         thinking: '',
+        toolCalls: [],
+        changedFiles: [],
         isError: false,
       });
+
+      let sawFileChange = false;
 
       try {
         await streamAgentTurn(
@@ -103,9 +128,15 @@ export function useSession(repoKey: string | null) {
             runner,
             prompt: trimmed,
             model,
-            ...(skillIds ? { skillIds } : {}),
+            ...(options?.skillIds ? { skillIds: options.skillIds } : {}),
+            includeQueuedChanges,
           },
           (event) => {
+            if (event.kind === 'file_change' && event.changedFiles && event.changedFiles.length > 0) {
+              sawFileChange = true;
+              setDocRefreshToken((n) => n + 1);
+            }
+
             setStreamingTurn((prev) => {
               if (!prev) {
                 return prev;
@@ -122,6 +153,23 @@ export function useSession(repoKey: string | null) {
                       ? `${prev.thinking}\n${event.text ?? ''}`
                       : (event.text ?? ''),
                   };
+                case 'tool_call':
+                  return event.toolName
+                    ? {
+                        ...prev,
+                        toolCalls: [
+                          ...prev.toolCalls,
+                          { toolName: event.toolName, summary: event.text ?? null },
+                        ],
+                      }
+                    : prev;
+                case 'file_change':
+                  return event.changedFiles && event.changedFiles.length > 0
+                    ? {
+                        ...prev,
+                        changedFiles: Array.from(new Set([...prev.changedFiles, ...event.changedFiles])),
+                      }
+                    : prev;
                 case 'error':
                   return {
                     ...prev,
@@ -146,6 +194,9 @@ export function useSession(repoKey: string | null) {
           await reloadSession().catch(() => {
             // Preserve current transcript state if reload fails.
           });
+          if (sawFileChange || includeQueuedChanges) {
+            setDocRefreshToken((n) => n + 1);
+          }
         }
       }
     },
@@ -153,7 +204,7 @@ export function useSession(repoKey: string | null) {
   );
 
   const startOnboarding = useCallback(() => {
-    return sendPrompt(ONBOARDING_PROMPT, ['onboarding']);
+    return sendPrompt(ONBOARDING_PROMPT, { skillIds: ['onboarding'] });
   }, [sendPrompt]);
 
   const stopTurn = useCallback(() => {
@@ -166,7 +217,10 @@ export function useSession(repoKey: string | null) {
     error,
     streamingTurn,
     isStreaming: streamingTurn !== null,
+    docRefreshToken,
+    reloadSession,
     switchRunner,
+    updateTurnStatus,
     sendPrompt,
     startOnboarding,
     stopTurn,

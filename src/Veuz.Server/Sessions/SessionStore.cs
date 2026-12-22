@@ -116,6 +116,43 @@ public sealed class SessionStore : IDisposable
         }
     }
 
+    public async Task<TranscriptEntry?> UpdateTranscriptEntryStatusAsync(
+        TargetRepo repo,
+        string entryId,
+        string status,
+        CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var existing = await LoadTranscriptUnlockedAsync(repo, ct);
+            var index = -1;
+            for (var i = 0; i < existing.Count; i++)
+            {
+                if (string.Equals(existing[i].Id, entryId, StringComparison.Ordinal))
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index < 0)
+            {
+                return null;
+            }
+
+            var updatedEntry = existing[index] with { Status = status };
+            var next = existing.ToArray();
+            next[index] = updatedEntry;
+            await WriteAtomicAsync(GetTranscriptFilePath(repo), new SessionTranscriptDocument(next), TranscriptFileName, ct);
+            return updatedEntry;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>
     /// Persists the user's selected runner/model without overwriting <c>LastInvokedRunner</c> /
     /// <c>LastInvokedModel</c>, so the next Agent Runner invocation still detects the switch and

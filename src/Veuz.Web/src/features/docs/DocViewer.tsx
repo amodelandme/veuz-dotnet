@@ -1,16 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { AnnotatedMarkdownView } from './AnnotatedMarkdownView';
 import { DiffView } from './DiffView';
 import {
+  createDocComment,
+  fetchDocComments,
   fetchDocContent,
   fetchDocDiff,
   fetchDraftDiff,
   listDocs,
+  replyToDocComment,
   saveDocContent,
+  updateDocCommentStatus,
   type DocChangedEvent,
+  type DocCommentThread,
   type DocDiffResponse,
   type DocSummary,
 } from './docsApi';
-import { SafeMarkdown } from './SafeMarkdown';
+import type { MarkdownBlock } from './markdownBlocks';
 
 type ViewMode = 'preview' | 'raw' | 'diff';
 
@@ -25,13 +31,29 @@ const SELF_SAVE_SUPPRESSION_MS = 250;
 interface DocViewerProps {
   /** Changes when the user switches Target Repo, resetting selection and reconnecting SSE. */
   repoKey: string;
+  /** Incremented by Stage 1 Live Send when the Agent Runner modifies files or clears sent comments. */
+  refreshToken?: number;
+  /** Notifies Stage 1 whenever a comment or saved edit changes the server-side queue. */
+  onQueueChanged?: () => void;
+  /** Reports the relative path of an unsaved raw edit (or null when clean) for the queued badge. */
+  onDirtyPathChange?: (dirtyPath: string | null) => void;
+  /** Allows Live Send to persist any unsaved raw edit before invoking the Agent Runner. */
+  flushDirtyRef?: MutableRefObject<(() => Promise<boolean>) | null>;
 }
 
-export function DocViewer({ repoKey }: DocViewerProps) {
+export function DocViewer({
+  repoKey,
+  refreshToken = 0,
+  onQueueChanged,
+  onDirtyPathChange,
+  flushDirtyRef,
+}: DocViewerProps) {
   const [documents, setDocuments] = useState<DocSummary[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>('');
   const [savedContent, setSavedContent] = useState<string>('');
   const [draftContent, setDraftContent] = useState<string>('');
+  const [comments, setComments] = useState<DocCommentThread[]>([]);
+  const [commentBusy, setCommentBusy] = useState(false);
   const [mode, setMode] = useState<ViewMode>('preview');
   const [diff, setDiff] = useState<DocDiffResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,10 +64,12 @@ export function DocViewer({ repoKey }: DocViewerProps) {
   const isDirty = draftContent !== savedContent;
   const selectedPathRef = useRef(selectedPath);
   const isDirtyRef = useRef(isDirty);
+  const draftContentRef = useRef(draftContent);
   const modeRef = useRef(mode);
   const lastSaveRef = useRef<{ path: string; timestamp: number } | null>(null);
   selectedPathRef.current = selectedPath;
   isDirtyRef.current = isDirty;
+  draftContentRef.current = draftContent;
   modeRef.current = mode;
 
   const loadDocumentList = useCallback(async (signal?: AbortSignal) => {
@@ -63,13 +87,18 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     if (!path) {
       setSavedContent('');
       setDraftContent('');
+      setComments([]);
       setDiff(null);
       return;
     }
 
-    const doc = await fetchDocContent(path, signal);
+    const [doc, threads] = await Promise.all([
+      fetchDocContent(path, signal),
+      fetchDocComments(path, signal),
+    ]);
     setSavedContent(doc.content);
     setDraftContent(doc.content);
+    setComments(threads);
     setExternalChangePending(false);
   }, []);
 
@@ -88,6 +117,11 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     [],
   );
 
+  // Report unsaved raw edit path up to Stage 1 for the queued-changes badge.
+  useEffect(() => {
+    onDirtyPathChange?.(isDirty && selectedPath ? selectedPath : null);
+  }, [isDirty, selectedPath, onDirtyPathChange]);
+
   // Initial load / Target Repo switch.
   useEffect(() => {
     const controller = new AbortController();
@@ -96,6 +130,7 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     setSelectedPath('');
     setSavedContent('');
     setDraftContent('');
+    setComments([]);
     setDiff(null);
     setExternalChangePending(false);
 
@@ -119,6 +154,7 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     if (!selectedPath) {
       setSavedContent('');
       setDraftContent('');
+      setComments([]);
       setDiff(null);
       setExternalChangePending(false);
       return;
@@ -132,6 +168,42 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     });
     return () => controller.abort();
   }, [selectedPath, repoKey, loadSelectedContent]);
+
+  // Refresh docs & comments when Live Send emits file_change or completes a queued batch.
+  useEffect(() => {
+    if (refreshToken === 0) {
+      return;
+    }
+    const controller = new AbortController();
+    loadDocumentList(controller.signal).catch(() => {
+      // Keep current document list on transient refresh failure.
+    });
+    const activePath = selectedPathRef.current;
+    if (activePath) {
+      if (isDirtyRef.current) {
+        setExternalChangePending(true);
+        fetchDocComments(activePath, controller.signal)
+          .then((threads) => {
+            if (!controller.signal.aborted) {
+              setComments(threads);
+            }
+          })
+          .catch(() => {
+            // Ignore transient comment refresh failures.
+          });
+      } else {
+        loadSelectedContent(activePath, controller.signal).catch(() => {
+          // Keep current content on transient refresh failure.
+        });
+        if (modeRef.current === 'diff') {
+          loadDiff(activePath, '', false, controller.signal).catch(() => {
+            // Ignore transient diff errors.
+          });
+        }
+      }
+    }
+    return () => controller.abort();
+  }, [refreshToken, loadDocumentList, loadSelectedContent, loadDiff]);
 
   // Refresh diff when viewing Diff mode.
   useEffect(() => {
@@ -199,29 +271,51 @@ export function DocViewer({ repoKey }: DocViewerProps) {
     };
   }, [repoKey, loadDocumentList, loadSelectedContent, loadDiff]);
 
-  async function handleSave() {
-    if (!selectedPath || !isDirty) {
-      return;
+  const persistCurrentDraft = useCallback(async (): Promise<boolean> => {
+    const activePath = selectedPathRef.current;
+    if (!activePath || !isDirtyRef.current) {
+      return true;
     }
 
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveDocContent(selectedPath, draftContent);
-      lastSaveRef.current = { path: selectedPath, timestamp: Date.now() };
+      const saved = await saveDocContent(activePath, draftContentRef.current);
+      lastSaveRef.current = { path: activePath, timestamp: Date.now() };
       setSavedContent(saved.content);
       setDraftContent(saved.content);
+      isDirtyRef.current = false;
       setExternalChangePending(false);
+      onQueueChanged?.();
       // When already on Diff mode, flipping isDirty -> false triggers the diff effect automatically.
       if (modeRef.current !== 'diff') {
-        const updatedDiff = await fetchDocDiff(selectedPath);
-        setDiff(updatedDiff);
+        fetchDocDiff(activePath)
+          .then((updatedDiff) => setDiff(updatedDiff))
+          .catch(() => {
+            // Non-fatal if diff preview isn't active.
+          });
       }
+      return true;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setSaving(false);
     }
+  }, [onQueueChanged]);
+
+  useEffect(() => {
+    if (!flushDirtyRef) {
+      return;
+    }
+    flushDirtyRef.current = persistCurrentDraft;
+    return () => {
+      flushDirtyRef.current = null;
+    };
+  }, [flushDirtyRef, persistCurrentDraft]);
+
+  function handleSave() {
+    void persistCurrentDraft();
   }
 
   async function handleReloadFromDisk() {
@@ -236,6 +330,57 @@ export function DocViewer({ repoKey }: DocViewerProps) {
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleCreateComment(block: MarkdownBlock, body: string) {
+    if (!selectedPath) {
+      return;
+    }
+    setCommentBusy(true);
+    setError(null);
+    try {
+      const created = await createDocComment({
+        path: selectedPath,
+        blockId: block.id,
+        headingPath: block.headingPath,
+        blockExcerpt: block.excerpt,
+        body,
+      });
+      setComments((prev) => [...prev, created]);
+      onQueueChanged?.();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCommentBusy(false);
+    }
+  }
+
+  async function handleReplyComment(threadId: string, body: string) {
+    setCommentBusy(true);
+    setError(null);
+    try {
+      const updated = await replyToDocComment(threadId, body);
+      setComments((prev) => prev.map((thread) => (thread.id === threadId ? updated : thread)));
+      onQueueChanged?.();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCommentBusy(false);
+    }
+  }
+
+  async function handleToggleCommentStatus(threadId: string, nextStatus: 'open' | 'resolved') {
+    setCommentBusy(true);
+    setError(null);
+    try {
+      const updated = await updateDocCommentStatus(threadId, nextStatus);
+      setComments((prev) => prev.map((thread) => (thread.id === threadId ? updated : thread)));
+      onQueueChanged?.();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCommentBusy(false);
     }
   }
 
@@ -316,7 +461,14 @@ export function DocViewer({ repoKey }: DocViewerProps) {
             No <code>GLOSSARY.md</code> or Markdown files found under <code>docs/</code> or <code>Docs/</code>.
           </div>
         ) : mode === 'preview' ? (
-          <SafeMarkdown content={draftContent} />
+          <AnnotatedMarkdownView
+            content={draftContent}
+            threads={comments}
+            busy={commentBusy}
+            onCreateComment={handleCreateComment}
+            onReply={handleReplyComment}
+            onToggleStatus={handleToggleCommentStatus}
+          />
         ) : mode === 'raw' ? (
           <textarea
             aria-label="Markdown editor"

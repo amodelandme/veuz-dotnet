@@ -26,6 +26,26 @@ export interface DocChangedEvent {
   changeType: string;
 }
 
+export interface DocCommentMessage {
+  id: string;
+  author: 'user' | 'agent' | string;
+  body: string;
+  createdAt: string;
+  sentAt?: string | null;
+}
+
+export interface DocCommentThread {
+  id: string;
+  docPath: string;
+  blockId: string;
+  headingPath?: string | null;
+  blockExcerpt?: string | null;
+  status: 'open' | 'resolved' | string;
+  messages: DocCommentMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface ProblemDetails {
   title?: string;
   detail?: string;
@@ -106,4 +126,76 @@ export async function fetchDraftDiff(
     throw new Error(await readErrorMessage(response, 'Failed to compute diff'));
   }
   return (await response.json()) as DocDiffResponse;
+}
+
+export async function fetchDocComments(
+  path?: string,
+  signal?: AbortSignal,
+): Promise<DocCommentThread[]> {
+  const url = path ? `/api/docs/comments?path=${encodeURIComponent(path)}` : '/api/docs/comments';
+  const response = await fetch(url, signal ? { signal } : {});
+  if (response.status === 404) {
+    return [];
+  }
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Failed to load comments'));
+  }
+  const data = (await response.json()) as { threads?: DocCommentThread[] };
+  return Array.isArray(data.threads) ? data.threads : [];
+}
+
+export async function createDocComment(
+  input: {
+    path: string;
+    blockId: string;
+    headingPath?: string;
+    blockExcerpt?: string;
+    body: string;
+  },
+  signal?: AbortSignal,
+): Promise<DocCommentThread> {
+  const response = await fetch('/api/docs/comments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Failed to create comment'));
+  }
+  return (await response.json()) as DocCommentThread;
+}
+
+export async function replyToDocComment(
+  threadId: string,
+  body: string,
+  signal?: AbortSignal,
+): Promise<DocCommentThread> {
+  const response = await fetch(`/api/docs/comments/${encodeURIComponent(threadId)}/replies`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Failed to reply to comment'));
+  }
+  return (await response.json()) as DocCommentThread;
+}
+
+export async function updateDocCommentStatus(
+  threadId: string,
+  status: 'open' | 'resolved',
+  signal?: AbortSignal,
+): Promise<DocCommentThread> {
+  const response = await fetch(`/api/docs/comments/${encodeURIComponent(threadId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Failed to update comment status'));
+  }
+  return (await response.json()) as DocCommentThread;
 }

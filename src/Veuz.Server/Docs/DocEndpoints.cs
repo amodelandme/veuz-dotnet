@@ -50,7 +50,11 @@ internal static class DocEndpoints
             return Results.Ok(new DocContentResponse(relativePath, content));
         });
 
-        group.MapPut("/content", async (SaveDocRequest request, TargetRepoContext context, CancellationToken ct) =>
+        group.MapPut("/content", async (
+            SaveDocRequest request,
+            TargetRepoContext context,
+            DocEditQueueStore editQueueStore,
+            CancellationToken ct) =>
         {
             if (context.Current is not { } repo)
             {
@@ -74,7 +78,18 @@ internal static class DocEndpoints
                     "Only GLOSSARY.md and Markdown files inside docs/ or Docs/ can be edited here.");
             }
 
+            var previousContent = File.Exists(fullPath)
+                ? await File.ReadAllTextAsync(fullPath, ct)
+                : string.Empty;
+
             await AtomicFileWriter.WriteUtf8Async(fullPath, request.Content, ct);
+
+            var editDiff = UnifiedDiff.Create(relativePath, previousContent, request.Content);
+            if (!string.IsNullOrEmpty(editDiff))
+            {
+                await editQueueStore.RecordEditAsync(repo, relativePath, editDiff, ct);
+            }
+
             return Results.Ok(new SaveDocResponse(relativePath, request.Content, DateTimeOffset.UtcNow));
         });
 
