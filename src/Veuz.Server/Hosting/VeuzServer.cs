@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
+using Veuz.Server.AgentRunners;
 using Veuz.Server.Sessions;
 using Veuz.Server.TargetRepos;
 
@@ -39,7 +40,15 @@ internal static class VeuzServer
             var options = sp.GetRequiredService<IOptions<VeuzOptions>>().Value;
             return new SessionStore(options.DataDirectory);
         });
+        builder.Services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<VeuzOptions>>().Value;
+            return new BundledSkillCatalog(options.SkillsDirectory);
+        });
         builder.Services.AddSingleton<GitClient>();
+        builder.Services.AddSingleton<ICliProcessRunner, ProcessCliRunner>();
+        builder.Services.AddSingleton<IAgentRunner, CodexAgentRunner>();
+        builder.Services.AddSingleton<IAgentRunner, GeminiAgentRunner>();
 
         // Resolved lazily so the final configuration (including test overrides) is used.
         builder.Services.AddSingleton(sp =>
@@ -79,6 +88,7 @@ internal static class VeuzServer
         });
 
         app.MapTargetRepoEndpoints();
+        app.MapAgentRunnerEndpoints();
 
         // Keep unknown API paths returning 404 instead of falling through to index.html.
         app.MapFallback("/api/{**rest}", () => Results.NotFound());
