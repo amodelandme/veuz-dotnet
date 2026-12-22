@@ -16,7 +16,7 @@ export const STAGES = [
   {
     id: 'live-work',
     label: 'Live Work',
-    summary: 'Follow tickets through implementation and watch TDD test status live.',
+    summary: 'Explore ticket dependencies, acceptance criteria, and local worktrees.',
   },
   {
     id: 'code-analysis',

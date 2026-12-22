@@ -11,7 +11,7 @@ internal static partial class GitHubMarkdownSummary
 {
     private const int DefaultMaxExcerptLength = 220;
 
-    [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+.+$")]
+    [GeneratedRegex(@"^\s*[-*+]\s+\[(?<state>[ xX])\]\s+(?<text>.+)$")]
     private static partial Regex TaskCheckboxRegex();
 
     [GeneratedRegex(@"^\s*#{1,6}\s+(?<heading>.+?)\s*#*\s*$")]
@@ -26,32 +26,37 @@ internal static partial class GitHubMarkdownSummary
     [GeneratedRegex(@"\*{1,2}([^*]+)\*{1,2}|_{1,2}([^_]+)_{1,2}")]
     private static partial Regex EmphasisRegex();
 
-    public static GitHubAcceptanceCriteriaSummary CountAcceptanceCriteria(string? markdown)
+    public static TicketCriterion[] ExtractCriteria(string markdown) =>
+        EnumerateUnfencedLines(markdown)
+            .Select(line => TaskCheckboxRegex().Match(line))
+            .Where(match => match.Success)
+            .Select(match => new TicketCriterion(
+                match.Groups["text"].Value.Trim(),
+                match.Groups["state"].Value != " "))
+            .ToArray();
+
+    public static string ExtractPublicSeam(string markdown)
     {
-        if (string.IsNullOrWhiteSpace(markdown))
-        {
-            return new GitHubAcceptanceCriteriaSummary(0, 0);
-        }
-
-        var total = 0;
-        var completed = 0;
-
+        var lines = new List<string>();
+        var collecting = false;
         foreach (var line in EnumerateUnfencedLines(markdown))
         {
-            var match = TaskCheckboxRegex().Match(line);
-            if (!match.Success)
+            var heading = HeadingRegex().Match(line);
+            if (heading.Success)
             {
-                continue;
+                if (collecting) break;
+                collecting = heading.Groups["heading"].Value.Trim().ToLowerInvariant()
+                    is "public seam / boundary" or "public seam" or "boundary" or "public seam/boundary";
             }
-
-            total++;
-            if (string.Equals(match.Groups["state"].Value, "x", StringComparison.OrdinalIgnoreCase))
+            else if (collecting)
             {
-                completed++;
+                lines.Add(line);
             }
         }
 
-        return new GitHubAcceptanceCriteriaSummary(total, completed);
+        // The standard to-tickets template describes the boundary under "What to build".
+        var seam = string.Join('\n', lines).Trim();
+        return seam.Length > 0 ? seam : ExtractExcerpt(markdown);
     }
 
     public static string ExtractExcerpt(string? markdown, int maxLength = DefaultMaxExcerptLength)

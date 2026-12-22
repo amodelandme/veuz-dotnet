@@ -1,3 +1,4 @@
+import { LiveWork } from './LiveWork';
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { AgentContextReference } from '../session';
 import { KanbanBoard } from './KanbanBoard';
@@ -11,16 +12,18 @@ import {
 
 interface SpecTicketsStageProps {
   repoKey: string;
+  liveWork?: boolean;
   selectedContext: AgentContextReference | null;
   onSelectContext: (context: AgentContextReference | null) => void;
 }
 
 /**
- * Stage 2 (Spec & Tickets): loads the live GitHub Lead Issue banner and 4-column Kanban board
- * and attaches any clicked ticket card as the active context chip in the bottom prompt bar.
+ * Stages 2 and 3 share Lead Issue selection, sync and error handling
+ * while switching between the Kanban board and Live Work.
  * Keyed by `repoKey` in StageView so switching Target Repos cleanly resets lead selection.
  */
 export function SpecTicketsStage({
+  liveWork = false,
   repoKey,
   selectedContext,
   onSelectContext,
@@ -37,7 +40,7 @@ export function SpecTicketsStage({
     setLoading(true);
     setError(null);
 
-    fetchGitHubBoard(selectedLeadNumber, controller.signal)
+    fetchGitHubBoard(selectedLeadNumber, controller.signal, liveWork)
       .then((data) => {
         if (!controller.signal.aborted) {
           setBoard(data);
@@ -55,7 +58,7 @@ export function SpecTicketsStage({
     return () => {
       controller.abort();
     };
-  }, [repoKey, selectedLeadNumber, refreshCounter]);
+  }, [repoKey, selectedLeadNumber, refreshCounter, liveWork]);
 
   const selectedTicketId = selectedContext?.kind === 'ticket' ? selectedContext.id : null;
 
@@ -143,9 +146,16 @@ export function SpecTicketsStage({
           <p className="stage2-status__title">No Lead Issue with sub-issues found</p>
           <p className="stage2-status__hint">
             Create a parent GitHub issue with sub-issues in {board.repository} to populate the
-            Stage 2 Kanban board.
+            {liveWork ? 'Live Work graph' : 'Stage 2 Kanban board'}.
           </p>
         </div>
+      ) : board?.leadIssue && liveWork ? (
+        <LiveWork
+          key={board.leadIssue.number}
+          board={board}
+          selectedTicketId={selectedTicketId}
+          onSelectContext={onSelectContext}
+        />
       ) : board && board.leadIssue ? (
         <>
           <LeadIssueBanner leadIssue={board.leadIssue} />

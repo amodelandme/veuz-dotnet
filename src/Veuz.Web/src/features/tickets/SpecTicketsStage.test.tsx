@@ -53,6 +53,12 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           url: 'https://github.com/acme/auth-service/issues/101',
           excerpt: 'Define token payload, user schema, and database migration boundary.',
           labels: ['tracer-bullet'],
+          publicSeam: 'POST /tokens',
+          criteria: [
+            { text: 'Schema record defined', completed: true },
+            { text: 'Migration tests green', completed: false },
+          ],
+          dependencyNumbers: [99],
           assignees: ['agent-bot'],
           openBlockers: [],
           acceptanceCriteria: { total: 2, completed: 1 },
@@ -65,6 +71,9 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           state: 'open',
           column: 'blocked',
           url: 'https://github.com/acme/auth-service/issues/103',
+          dependencyNumbers: [101],
+          publicSeam: '',
+          criteria: [],
           excerpt: 'Create migration scripts for auth_tokens.',
           labels: [],
           assignees: [],
@@ -77,6 +86,9 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           state: 'open',
           column: 'blocked',
           url: 'https://github.com/acme/auth-service/issues/105',
+          dependencyNumbers: [101, 103],
+          publicSeam: '',
+          criteria: [],
           excerpt: 'Integrate posting queue boundary with decoded token payload.',
           labels: [],
           assignees: [],
@@ -94,6 +106,9 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           state: 'open',
           column: 'in-progress',
           url: 'https://github.com/acme/auth-service/issues/102',
+          dependencyNumbers: [],
+          publicSeam: '',
+          criteria: [],
           excerpt: 'Configure RS256 token generation and verification.',
           labels: ['in-progress'],
           assignees: ['octocat'],
@@ -108,6 +123,9 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
           state: 'closed',
           column: 'done',
           url: 'https://github.com/acme/auth-service/issues/99',
+          dependencyNumbers: [],
+          publicSeam: '',
+          criteria: [],
           excerpt: 'Initial scaffold.',
           labels: [],
           assignees: [],
@@ -118,6 +136,55 @@ function makeBoard(overrides: Partial<GitHubBoardResponse> = {}): GitHubBoardRes
     },
     ...overrides,
   };
+}
+
+async function openTickets() {
+  const board = makeBoard();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.endsWith('/api/target-repo')) {
+        return Promise.resolve(jsonResponse({ name: 'auth-service', rootPath: '/repos/auth-service' }));
+      }
+      if (url.endsWith('/api/session')) {
+        return Promise.resolve(
+          jsonResponse({
+            sessionId: 'sess-1',
+            repoName: 'auth-service',
+            repoRootPath: '/repos/auth-service',
+            activeStageId: 'spec-and-tickets',
+            activeRunner: 'codex',
+            activeModel: 'o3',
+            lastInvokedRunner: 'codex',
+            lastInvokedModel: 'o3',
+            pendingHandoff: false,
+            settledDecisions: [],
+            transcript: [],
+            onboarding: {
+              isGreenfield: false,
+              hasAgentsMd: true,
+              hasClaudeMd: false,
+              hasGlossaryMd: true,
+              docsDirectory: 'docs',
+            },
+          }),
+        );
+      }
+      if (url.includes('/api/github/board')) {
+        return Promise.resolve(jsonResponse({
+          ...board,
+          worktrees: url.includes('liveWork=true')
+            ? [{ active: true, branch: 'feat/101-auth', path: '/repos/auth-service', issueNumber: 101 }]
+            : null,
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }),
+  );
+
+  render(<App />);
+  await screen.findByText('auth-service');
 }
 
 afterEach(() => {
@@ -173,48 +240,8 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
   });
 
   it('attaches and toggles a clicked ticket card as the active context chip in the universal bottom prompt bar', async () => {
-    const board = makeBoard();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: RequestInfo | URL) => {
-        const url = input instanceof Request ? input.url : input.toString();
-        if (url.endsWith('/api/target-repo')) {
-          return Promise.resolve(jsonResponse({ name: 'auth-service', rootPath: '/repos/auth-service' }));
-        }
-        if (url.endsWith('/api/session')) {
-          return Promise.resolve(
-            jsonResponse({
-              sessionId: 'sess-1',
-              repoName: 'auth-service',
-              repoRootPath: '/repos/auth-service',
-              activeStageId: 'spec-and-tickets',
-              activeRunner: 'codex',
-              activeModel: 'o3',
-              lastInvokedRunner: 'codex',
-              lastInvokedModel: 'o3',
-              pendingHandoff: false,
-              settledDecisions: [],
-              transcript: [],
-              onboarding: {
-                isGreenfield: false,
-                hasAgentsMd: true,
-                hasClaudeMd: false,
-                hasGlossaryMd: true,
-                docsDirectory: 'docs',
-              },
-            }),
-          );
-        }
-        if (url.includes('/api/github/board')) {
-          return Promise.resolve(jsonResponse(board));
-        }
-        return Promise.resolve(new Response(null, { status: 404 }));
-      }),
-    );
-
     const user = userEvent.setup();
-    render(<App />);
-    await screen.findByText('auth-service');
+    await openTickets();
 
     // Navigate to Stage 2: Spec & Tickets
     const stageNav = screen.getByRole('navigation', { name: /stages/i });
@@ -331,4 +358,56 @@ describe('Stage 2 (Spec & Tickets): Lead Banner, 4-column Kanban, and context ch
 
     expect(await screen.findByText(/No Lead Issue with sub-issues found/i)).toBeInTheDocument();
   });
+});
+
+it('opens Live Work with horizontal dependencies, filters the graph and attaches inspector details', async () => {
+  const user = userEvent.setup();
+  await openTickets();
+  const nav = within(screen.getByRole('navigation', { name: /stages/i }));
+  await user.click(nav.getByRole('button', { name: /Live Work/i }));
+  const graph = within(await screen.findByRole('region', { name: /ticket graph/i }));
+  const node = (name: RegExp) => graph.getByRole('button', { name });
+  expect(graph.getByLabelText('#99 blocks #101')).toBeInTheDocument();
+  expect(graph.getByLabelText('#101 blocks #103')).toBeInTheDocument();
+  expect(parseFloat(node(/DB Migration/).style.left)).toBeGreaterThan(
+    parseFloat(node(/Define Auth Schema/).style.left),
+  );
+  await user.click(node(/^Blocked$/));
+  expect(graph.queryByText('Define Auth Schema')).toBeNull();
+  expect(graph.queryByLabelText('#101 blocks #103')).toBeNull();
+  const search = graph.getByRole('searchbox');
+  await user.type(search, 'migration');
+  expect(node(/DB Migration/)).toBeVisible();
+  expect(graph.queryByText('Posting Service')).toBeNull();
+  await user.clear(search);
+  await user.click(node(/^Tracer Bullet$/));
+  expect(graph.queryByText('DB Migration')).toBeNull();
+  await user.click(node(/Define Auth Schema/));
+  const inspector = within(screen.getByRole('complementary', { name: 'Ticket Inspector' }));
+  expect(inspector.getByText('Ready (Frontier)')).toBeVisible();
+  expect(inspector.getByText('POST /tokens')).toBeVisible();
+  expect(inspector.getByRole('checkbox', { name: 'Schema record defined' })).toBeChecked();
+  expect(inspector.getByRole('checkbox', { name: 'Migration tests green' })).not.toBeChecked();
+  expect(inspector.getByText('feat/101-auth')).toBeVisible();
+  expect(inspector.getByText('/repos/auth-service')).toBeVisible();
+  const bar = within(screen.getByRole('region', { name: /agent prompt bar/i }));
+  expect(bar.getByTitle(/POST \/tokens.*Schema record defined.*Migration tests green/s)).toBeVisible();
+  await user.click(bar.getByRole('button', { name: /Remove context/i }));
+  await user.click(inspector.getByRole('button', { name: 'Ask Agent' }));
+  expect(bar.getByText('#101: Define Auth Schema')).toBeVisible();
+});
+
+it('keeps the chosen Lead Issue when switching to Live Work and distinguishes unrelated checkouts', async () => {
+  const user = userEvent.setup();
+  await openTickets();
+  const nav = within(screen.getByRole('navigation', { name: /stages/i }));
+  await user.click(nav.getByRole('button', { name: /Spec & Tickets/i }));
+  await user.selectOptions(await screen.findByRole('combobox', { name: /Lead Issue/i }), '200');
+  await user.click(nav.getByRole('button', { name: /Live Work/i }));
+  await user.click(await screen.findByRole('button', { name: /DB Migration/ }));
+  expect(fetch).toHaveBeenCalledWith('/api/github/board?leadIssue=200&liveWork=true', expect.anything());
+  const inspector = within(screen.getByRole('complementary', { name: 'Ticket Inspector' }));
+  expect(inspector.getByText('No branch matched #103.')).toBeVisible();
+  expect(inspector.getByText('Blocked by #101')).toBeVisible();
+  expect(inspector.getByText('No criteria listed.')).toBeVisible();
 });
