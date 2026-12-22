@@ -517,9 +517,16 @@ it('streams TDD results and attaches failure details to the inspected ticket', a
     { status: 'failed', name: 'Tests.Invalid', output: 'Expected 401, got 200' },
     { status: 'complete' },
   ];
-  vi.mocked(fetch).mockResolvedValueOnce(new Response(events.map(event =>
-    `data: ${JSON.stringify(event)}\n\n`).join('')));
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(new ReadableStream({
+    start(controller) { stream = controller; },
+  })));
+  const send = (event: unknown) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
   await user.click(screen.getByRole('button', { name: 'Run Tests' }));
+  send({ status: 'live', outcome: 'failed', name: 'Tests.Invalid' });
+  expect(await screen.findByText('1 total · 0 passing · 1 failing')).toBeVisible();
+  events.forEach(send);
+  stream.close();
   expect(await screen.findByText('2 total · 1 passing · 1 failing')).toBeVisible();
   expect(screen.getByText(/passed.*Tests.Valid/i)).toBeVisible();
   expect(screen.getByText('Expected 401, got 200')).toBeVisible();

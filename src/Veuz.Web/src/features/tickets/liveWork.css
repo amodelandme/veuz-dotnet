@@ -163,5 +163,5 @@
 .test-status { font-size: 13px; overflow-wrap: anywhere; }
 .test-status pre { white-space: pre-wrap; max-height: 14rem; overflow: auto; }
 .test-status [data-status="failed"], .test-status [role="alert"] { color: var(--color-danger); }
-.test-status [data-status="passed"] { color: var(--color-green, #4ade80); }
+.test-status [data-status="passed"] { color: var(--color-success); }
 .test-status > * + * { margin-top: var(--space-2); }

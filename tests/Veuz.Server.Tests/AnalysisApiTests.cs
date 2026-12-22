@@ -24,11 +24,15 @@ public sealed class AnalysisApiTests
                         Storage.Db.Save();
                         Storage.Db.Save();
                         Validate();
+                        void Helper() {}
+                    }
+                    public static void Optional(Storage.Db? db) {
+                        db?.Flush();
                     }
                     static void Validate() {}
                 }
             }
-            namespace Storage { public class Db { public static void Save() {} } }
+            namespace Storage { public class Db { public void Flush() {} public static void Save() {} } }
             """);
         await using var factory = new VeuzServerFactory(repo.RootPath, new Dictionary<string, string?>
         {
@@ -54,8 +58,12 @@ public sealed class AnalysisApiTests
         Assert.Equal("Storage.Db.Save()", save.GetProperty("label").GetString());
         Assert.Equal("DOMAIN01", Assert.Single(save.GetProperty("incoming").EnumerateArray()).GetProperty("ruleId").GetString());
         var violations = update.GetProperty("findings").EnumerateArray()
-            .Where(item => item.GetProperty("category").GetString() == "architecture").ToArray();
-        Assert.Equal(2, violations.Length);
+            .Where(item => item.GetProperty("category").GetString() == "architecture").OrderBy(item => int.Parse(item.GetProperty("sourceLocation").GetString()!.Split(':')[1])).ToArray();
+        Assert.Equal(3, violations.Length);
+        Assert.Contains("+            Ports.Store?.Flush();", violations[2].GetProperty("suggestedFix").GetString());
+        var unused = Assert.Single(update.GetProperty("findings").EnumerateArray(),
+            item => item.GetProperty("code").GetString() == "CS8321");
+        Assert.Contains("-            void Helper()", unused.GetProperty("suggestedFix").GetString());
         Assert.Equal("DOMAIN01", violations[0].GetProperty("code").GetString());
         Assert.Equal(finding.GetProperty("symbolId").GetString(), violations[0].GetProperty("symbolId").GetString());
         Assert.Contains("+            Ports.Store.Save();", violations[0].GetProperty("suggestedFix").GetString());

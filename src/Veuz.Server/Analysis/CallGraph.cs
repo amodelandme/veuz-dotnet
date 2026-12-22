@@ -6,11 +6,12 @@ using Veuz.Server.TargetRepos;
 
 namespace Veuz.Server.Analysis;
 
-internal sealed class CallGraph(TargetRepo repo, IConfigurationSection[] rules)
+internal sealed class CallGraph(TargetRepo repo, IReadOnlyList<IConfigurationSection> rules)
 {
-    public Dictionary<string, GraphSymbol> Symbols { get; } = [];
+    private readonly Dictionary<string, GraphSymbol> _symbols = [];
+    public IReadOnlyDictionary<string, GraphSymbol> Symbols => _symbols;
 
-    public async Task IndexAsync(Project project, Compilation compilation, HashSet<Finding> findings,
+    public async Task IndexAsync(Project project, Compilation compilation, ISet<Finding> findings,
         Func<Location, string?> changedLocation, CancellationToken ct)
     {
         foreach (var document in project.Documents)
@@ -32,8 +33,7 @@ internal sealed class CallGraph(TargetRepo repo, IConfigurationSection[] rules)
                 if (from == to) continue;
                 var rule = rules.FirstOrDefault(r => Matches(caller, r["FromNamespace"], r["FromAssembly"])
                     && Matches(target.ReducedFrom ?? target, r["ToNamespace"], r["ToAssembly"]));
-                Symbols[from].Outgoing.Add(new(to, rule?.Key));
-                Symbols[to].Incoming.Add(new(from, rule?.Key));
+                Symbols[from].Connect(from, to, Symbols[to], rule?.Key);
                 if (rule is not null && changedLocation(node.GetLocation()) is { } location)
                 {
                     findings.Add(new(rule.Key, FindingSeverity.Error, FindingCategory.Architecture,
@@ -63,8 +63,9 @@ internal sealed class CallGraph(TargetRepo repo, IConfigurationSection[] rules)
     {
         foreach (var parent in node.AncestorsAndSelf())
             if (parent is MemberDeclarationSyntax or LocalFunctionStatementSyntax or VariableDeclaratorSyntax
-                && model.GetDeclaredSymbol(parent, ct) is IMethodSymbol or IPropertySymbol or INamedTypeSymbol or IFieldSymbol)
-                return model.GetDeclaredSymbol(parent, ct);
+                && model.GetDeclaredSymbol(parent, ct) is { } symbol
+                && symbol is IMethodSymbol or IPropertySymbol or INamedTypeSymbol or IFieldSymbol)
+                return symbol;
         return model.GetEnclosingSymbol(node.SpanStart, ct) as IMethodSymbol;
     }
 
@@ -78,8 +79,8 @@ internal sealed class CallGraph(TargetRepo repo, IConfigurationSection[] rules)
         var label = symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
         var key = symbol.ContainingAssembly.Identity + ":" + (symbol.GetDocumentationCommentId() ?? label + location);
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-        if (!Symbols.TryGetValue(id, out var entry)) Symbols.Add(id, new(label, location));
-        else if (entry.SourceLocation is null && location is not null) Symbols[id] = entry with { SourceLocation = location };
+        if (!_symbols.TryGetValue(id, out var entry)) _symbols.Add(id, new(label, location));
+        else if (entry.SourceLocation is null && location is not null) _symbols[id] = entry with { SourceLocation = location };
         return id;
     }
 }

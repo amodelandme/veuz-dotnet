@@ -31,12 +31,17 @@ public sealed class TestRunApiTests
         await using var factory = new VeuzServerFactory(repo.RootPath);
         using var client = factory.CreateClient();
         var ct = TestContext.Current.CancellationToken;
-        using var response = await client.PostAsJsonAsync("/api/tests/run", new { }, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/tests/run") { Content = JsonContent.Create(new { }) };
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
         var events = await SseEventReader.ReadAllAsync(response, ct);
         Assert.Equal("progress", events[0].Data.GetProperty("status").GetString());
-        var result = Assert.Single(events, e => e.Data.TryGetProperty("name", out var name)
+        var live = Assert.Single(events, e => e.Data.GetProperty("status").GetString() == "live").Data;
+        Assert.Equal(passes ? "passed" : "failed", live.GetProperty("outcome").GetString());
+        Assert.Equal("Tests.Check", live.GetProperty("name").GetString());
+        var result = Assert.Single(events, e => e.Data.GetProperty("status").GetString() != "live"
+            && e.Data.TryGetProperty("name", out var name)
             && name.GetString() == "Tests.Check").Data;
         Assert.Equal(passes ? "passed" : "failed", result.GetProperty("status").GetString());
         if (!passes) Assert.Contains("expected success", result.GetProperty("output").GetString());

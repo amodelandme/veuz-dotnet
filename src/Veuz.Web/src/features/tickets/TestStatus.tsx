@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { readEvents } from '../readEvents';
 
 type Result = { status: 'passed' | 'failed' | 'skipped'; name: string; output?: string };
-type Update = Result | { status: 'progress' | 'error' | 'complete'; output?: string };
+type Update = Result
+  | { status: 'progress' | 'error' | 'complete'; output?: string }
+  | { status: 'live'; outcome: Result['status']; name: string };
 
 export function TestStatus({ onAsk }: { onAsk: (failures: string) => void }) {
   const active = useRef<AbortController | null>(null);
@@ -20,6 +22,7 @@ export function TestStatus({ onAsk }: { onAsk: (failures: string) => void }) {
     setLog('');
     setError('');
     let finished = false;
+    let reporting = false;
     try {
       const response = await fetch('/api/tests/run', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: controller.signal,
@@ -27,10 +30,15 @@ export function TestStatus({ onAsk }: { onAsk: (failures: string) => void }) {
       if (!response.ok) throw new Error();
       await readEvents<Update>(response, event => {
         if (event.status === 'progress') setLog(old => (old + event.output + '\n').slice(-12000));
-        else if ('name' in event && event.name) setResults(old => [...old, event]);
-        else {
+        else if (event.status === 'live') {
+          setResults(old => [...old, { status: event.outcome, name: event.name }]);
+        } else if (event.status === 'error' || event.status === 'complete') {
           finished = true;
           if (event.status === 'error') setError(event.output ?? 'Test run failed.');
+        } else if ('name' in event) {
+          if (!reporting) setResults([]);
+          reporting = true;
+          setResults(old => [...old, event]);
         }
       });
       if (!finished) throw new Error();
@@ -45,8 +53,10 @@ export function TestStatus({ onAsk }: { onAsk: (failures: string) => void }) {
   const failures = results.filter(result => result.status === 'failed');
   const passed = results.filter(result => result.status === 'passed').length;
   const summary = `${results.length} total · ${passed} passing · ${failures.length} failing`;
+  const perFailure = Math.max(240, Math.floor(2500 / failures.length));
   const context = failures.length
-    ? [summary, ...failures.map(item => `${item.name}\n${item.output ?? ''}`)].join('\n')
+    ? [summary, ...failures.map(item =>
+        `${item.name.slice(0, 160)}\n${item.output ?? ''}`.slice(0, perFailure))].join('\n')
     : error ? `${error}\n${log.slice(-2000)}` : '';
 
   return <>
@@ -55,7 +65,7 @@ export function TestStatus({ onAsk }: { onAsk: (failures: string) => void }) {
       {running
         ? <button className="button" onClick={() => active.current?.abort()}>Cancel tests</button>
         : <button className="button" onClick={run}>Run Tests</button>}
-      <p role="status">{running ? 'Running tests…' : summary}</p>
+      <p role="status">{summary}</p>
       {error && <p role="alert">{error}</p>}
       {log && <details open={running || !!error}><summary>Test output</summary><pre>{log}</pre></details>}
       {results.map(({ status, name, output }, index) => (
@@ -65,6 +75,6 @@ export function TestStatus({ onAsk }: { onAsk: (failures: string) => void }) {
         </div>
       ))}
     </section>
-    <button className="button button--primary" onClick={() => onAsk(context.slice(0, 2600))}>Ask Agent</button>
+    <button disabled={running} className="button button--primary" onClick={() => onAsk(context.slice(0, 2600))}>Ask Agent</button>
   </>;
 }

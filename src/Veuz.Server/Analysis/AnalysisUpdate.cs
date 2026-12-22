@@ -32,8 +32,17 @@ internal sealed record GraphEdge(string Id, string? RuleId);
 
 internal sealed record GraphSymbol(string Label, string? SourceLocation)
 {
-    public HashSet<GraphEdge> Incoming { get; } = [];
-    public HashSet<GraphEdge> Outgoing { get; } = [];
+    private readonly HashSet<GraphEdge> _incoming = [];
+    private readonly HashSet<GraphEdge> _outgoing = [];
+    public IReadOnlySet<GraphEdge> Incoming => _incoming;
+    public IReadOnlySet<GraphEdge> Outgoing => _outgoing;
+
+    public void Connect(string from, string to, GraphSymbol target, string? ruleId)
+    {
+        _outgoing.Add(new(to, ruleId));
+        target._incoming.Add(new(from, ruleId));
+    }
+
     public double? Stability => Incoming.Count + Outgoing.Count == 0 ? null
         : (double)Incoming.Count / (Incoming.Count + Outgoing.Count);
 }

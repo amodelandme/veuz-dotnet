@@ -33,7 +33,7 @@
 .graph-node:hover { border-color: var(--color-accent); }
 .symbol-inspector pre { white-space: pre-wrap; }
 .symbol-inspector pre span { display: block; padding: var(--space-1); }
-.symbol-inspector [data-prefix="+"] { color: #4ade80; }
+.symbol-inspector [data-prefix="+"] { color: var(--color-success); }
 @media (max-width: 880px) {
   .analysis-layout { grid-template-columns: minmax(0, 1fr); overflow: auto; grid-auto-rows: minmax(320px, auto); }
 }

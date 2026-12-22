@@ -17,6 +17,8 @@ internal static class SuggestedFix
             && declaration.Variables[0].Initializer?.Value is null or LiteralExpressionSyntax)
             return Preview(tree, declaration.Parent.Span, "", ct);
 
+        if (code == "CS8321" && node.FirstAncestorOrSelf<LocalFunctionStatementSyntax>() is { } local)
+            return Preview(tree, local.Span, "", ct);
         if (node.FirstAncestorOrSelf<MethodDeclarationSyntax>() is { } method)
         {
             if (code is "VEUZ001" or "IDE0051" or "CA1811") return Preview(tree, method.Span, "", ct);
@@ -30,11 +32,20 @@ internal static class SuggestedFix
         if (call is InvocationExpressionSyntax invocation)
         {
             var expression = invocation.Expression;
+            if (expression is MemberBindingExpressionSyntax
+                && invocation.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>() is { } conditional)
+                return Preview(call.SyntaxTree, conditional.Expression.Span, receiver, ct);
             if (expression is MemberAccessExpressionSyntax member)
                 return Preview(call.SyntaxTree, member.Expression.Span, receiver, ct);
             return Preview(call.SyntaxTree, expression.Span, $"{receiver}.{expression}", ct);
         }
         var creation = (BaseObjectCreationExpressionSyntax)call;
+        if (creation.Initializer is not null)
+        {
+            // Preserve initializer semantics by suggesting a substitute implementation type.
+            var end = creation.ArgumentList?.SpanStart ?? creation.Initializer.SpanStart;
+            return Preview(call.SyntaxTree, TextSpan.FromBounds(call.SpanStart, end), $"new {receiver}", ct);
+        }
         return Preview(call.SyntaxTree, call.Span, $"{receiver}.Create{creation.ArgumentList?.ToString() ?? "()"}", ct);
     }
 
