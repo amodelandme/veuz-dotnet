@@ -15,6 +15,8 @@ internal static class CliArgs
     public const string Usage = """
         Usage: veuz-dotnet [path] [options]
 
+        Open only trusted repositories. MSBuild and analyzers can run code during analysis.
+
         Arguments:
           path            Path to a local git repository (defaults to the current directory).
 

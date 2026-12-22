@@ -1,3 +1,4 @@
+using Veuz.Server.Analysis;
 using System.Net;
 using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -49,6 +50,8 @@ internal static class VeuzServer
             return new BundledSkillCatalog(options.SkillsDirectory);
         });
         builder.Services.AddSingleton<GitClient>();
+        builder.Services.AddSingleton<CodeAnalysis>();
+        builder.Services.AddSingleton<ICodeAnalyzer, RoslynAnalyzer>();
         builder.Services.AddSingleton<DocWatchService>();
         builder.Services.AddSingleton<DocCommentStore>();
         builder.Services.AddSingleton<DocEditQueueStore>();
@@ -63,15 +66,18 @@ internal static class VeuzServer
         {
             var options = sp.GetRequiredService<IOptions<VeuzOptions>>().Value;
             var targetPath = options.TargetPath ?? Environment.CurrentDirectory;
+            var context = new TargetRepoContext();
+            context.Opened += sp.GetRequiredService<CodeAnalysis>().Start;
             var initialRepo = TargetRepo.Discover(targetPath);
             if (initialRepo is null)
             {
-                return new TargetRepoContext();
+                return context;
             }
 
             var sessionStore = sp.GetRequiredService<SessionStore>();
             var session = sessionStore.OpenOrCreateAsync(initialRepo, CancellationToken.None).GetAwaiter().GetResult();
-            return new TargetRepoContext(initialRepo, session);
+            context.Switch(initialRepo, session);
+            return context;
         });
 
         return builder;
@@ -96,6 +102,8 @@ internal static class VeuzServer
         });
 
         app.MapTargetRepoEndpoints();
+        app.MapGet("/api/analysis/events", (TargetRepoContext context, CodeAnalysis analysis, CancellationToken ct) =>
+            context.Current is null ? Results.NotFound() : Results.ServerSentEvents(analysis.Events(ct)));
         app.MapSessionEndpoints();
         app.MapDocEndpoints();
         app.MapDocCommentEndpoints();
