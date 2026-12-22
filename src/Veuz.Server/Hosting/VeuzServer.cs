@@ -1,0 +1,100 @@
+using System.Net;
+using Microsoft.AspNetCore.HostFiltering;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.Options;
+using Veuz.Server.TargetRepos;
+
+namespace Veuz.Server.Hosting;
+
+internal static class VeuzServer
+{
+    public static WebApplicationBuilder AddVeuzServer(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddOptions<VeuzOptions>().BindConfiguration(VeuzOptions.SectionName);
+        builder.Services.AddProblemDetails();
+
+        // Security: always listen on the IPv4 loopback interface only. An explicit Listen()
+        // overrides any `urls` / ASPNETCORE_URLS / launchSettings value, so configuration
+        // can never widen the binding to 0.0.0.0 and expose repo files to the network.
+        builder.WebHost.ConfigureKestrel((context, kestrel) =>
+        {
+            var port = context.Configuration.GetValue<int>($"{VeuzOptions.SectionName}:{nameof(VeuzOptions.Port)}");
+            kestrel.Listen(IPAddress.Loopback, port);
+        });
+
+        // Security: reject requests whose Host header is not loopback. Blocks DNS-rebinding
+        // attacks where a web page points its own domain at 127.0.0.1 to call this API.
+        builder.Services.Configure<HostFilteringOptions>(options =>
+        {
+            options.AllowedHosts = ["localhost", "127.0.0.1"];
+            options.AllowEmptyHosts = false;
+        });
+
+        // Resolved lazily so the final configuration (including test overrides) is used.
+        builder.Services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<VeuzOptions>>().Value;
+            var targetPath = options.TargetPath ?? Environment.CurrentDirectory;
+            return new TargetRepoContext(TargetRepo.Discover(targetPath));
+        });
+
+        return builder;
+    }
+
+    public static WebApplication UseVeuzServer(this WebApplication app)
+    {
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = context =>
+            {
+                var path = context.Context.Request.Path;
+                if (path.StartsWithSegments("/assets", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                }
+                else if (string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                }
+            },
+        });
+
+        app.MapTargetRepoEndpoints();
+
+        // Keep unknown API paths returning 404 instead of falling through to index.html.
+        app.MapFallback("/api/{**rest}", () => Results.NotFound());
+        app.MapFallback(async context =>
+        {
+            var indexFile = app.Environment.WebRootFileProvider.GetFileInfo("index.html");
+            if (!indexFile.Exists)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            await context.Response.SendFileAsync(indexFile, context.RequestAborted);
+        });
+
+        app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            var options = app.Services.GetRequiredService<IOptions<VeuzOptions>>().Value;
+            if (!options.OpenBrowser)
+            {
+                return;
+            }
+
+            var addresses = app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()?.Addresses;
+            var rawAddress = addresses?.FirstOrDefault();
+            if (rawAddress is not null && Uri.TryCreate(rawAddress, UriKind.Absolute, out var uri))
+            {
+                BrowserLauncher.TryOpen(uri, app.Logger);
+            }
+        });
+
+        return app;
+    }
+}

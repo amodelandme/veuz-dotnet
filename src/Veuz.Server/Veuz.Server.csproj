@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Veuz.Server</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>veuz-dotnet</ToolCommandName>
+    <PackageId>veuz-dotnet</PackageId>
+    <Description>Local visual agentic coding workbench for .NET 10+ repositories.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Veuz.Server.Tests" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <WebProjectDir>$(MSBuildProjectDirectory)/../Veuz.Web</WebProjectDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <WebSourceFiles Include="$(WebProjectDir)/src/**/*;$(WebProjectDir)/index.html;$(WebProjectDir)/package.json;$(WebProjectDir)/tsconfig*.json;$(WebProjectDir)/vite.config.ts" />
+  </ItemGroup>
+
+  <!-- Compile the React + Vite SPA into wwwroot/ during build/pack (ADR-0002). -->
+  <Target Name="BuildWebFrontend"
+          BeforeTargets="AssignTargetPaths;PrepareForPublish"
+          Inputs="@(WebSourceFiles)"
+          Outputs="$(MSBuildProjectDirectory)/wwwroot/index.html"
+          Condition="'$(SkipWebBuild)' != 'true' And Exists('$(WebProjectDir)/node_modules')">
+    <Exec Command="npm run build" WorkingDirectory="$(WebProjectDir)" />
+  </Target>
+
+</Project>

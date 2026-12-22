@@ -1,0 +1,19 @@
+# .NET
+bin/
+obj/
+TestResults/
+*.user
+
+# Frontend
+node_modules/
+coverage/
+*.tsbuildinfo
+
+# Compiled SPA output (built from src/Veuz.Web by MSBuild / `npm run build`)
+src/Veuz.Server/wwwroot/
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
